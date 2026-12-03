@@ -223,3 +223,17 @@ niet significant. De bot bleef op grid 1h.
 ## Controle van de toets zelf
 24 universums zonder patroon (10 markten × 4 jaar): 0× een vals "kandidaat",
 bij gemiddeld 3.100–4.800 v5-trades.
+
+
+---
+
+# Uitslag v5 (03-12-2026, 20 markten, 4 jaar, 27 hypotheses)
+
+Uitgebreid van 10 naar 20 markten (de 10 bestaande + 10 op omzet). Kandidaten:
+grid_trail 1h (+1,405% per trade, 2.896 trades, p = 0,00016, 88% markten
+positief), grid 1h (+1,374%, 2.505 trades, p < 0,0001, 94%) en grid_brake 1h
+(identiek aan grid). De bot stapte over op grid_trail 1h.
+
+Wijziging in de overstapregel (03-12-2026, na deze run): overstappen alleen als
+de nieuwe kandidaat minstens 0,2%-punt netto per trade beter is dan de huidige.
+Het verschil van 0,03%-punt dat deze wissel veroorzaakte is ruis.

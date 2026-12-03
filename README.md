@@ -12,6 +12,7 @@ Lab en handelt daarna zelf: standaard **paper** (gesimuleerd op live koersen),
 | 0.4 | Preregistratie v2: 3 nieuwe strategieën (relatieve sterkte, trend met marktfilter, volatiliteitsuitbraak), 4 jaar historie, automatisch overstappen op een Lab-kandidaat |
 | 0.5 | Grafiek met muisfuncties: kruisdraad, uitlezing per candle, zoomen, slepen |
 | 0.6 | Directe koersstroom van Bitvavo: koersen per transactie, lopende candle in de grafiek, scherm ververst per seconde, paper-orders elke 5 s getoetst |
+| 0.11.1 | Strategie wisselt pas als de nieuwe kandidaat minstens 0,2%-punt per trade beter is |
 | 0.11 | Aantal markten instelbaar (3–25) via Configureren; bestaande markten blijven, nieuwe op omzet erbij, Lab opnieuw |
 | 0.10 | Preregistratie v5: grid met trailing take-profit |
 | 0.9.2 | Dagstop wordt opgeheven als je de grens wijzigt en het dagverlies daarbinnen valt |
@@ -28,8 +29,9 @@ Lab en handelt daarna zelf: standaard **paper** (gesimuleerd op live koersen),
    en haalt 4 jaar uurcandles op. Daarna elk uur het nieuwe stuk.
 2. Het Lab toetst 27 vooraf vastgelegde hypotheses, walk-forward en na kosten.
    Zie [docs/PREREGISTRATIE.md](docs/PREREGISTRATIE.md).
-3. De bot kiest de Lab-kandidaat met het hoogste netto rendement per trade en
-   herkiest na elke Lab-run. Is er geen, dan de beste hypothese, zichtbaar
+3. De bot kiest de Lab-kandidaat met het hoogste netto rendement per trade. Na
+   elke Lab-run stapt hij alleen over als een andere kandidaat minstens
+   0,2%-punt per trade beter is. Is er geen, dan de beste hypothese, zichtbaar
    gemarkeerd als **onbewezen**. Per markt kiest hij de parameters op de laatste
    180 dagen en herkiest die elke 60 dagen, precies zoals in de backtest.
 4. Paper trading draait altijd, met dezelfde kosten als de backtest.

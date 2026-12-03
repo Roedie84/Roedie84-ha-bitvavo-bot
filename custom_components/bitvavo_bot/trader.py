@@ -26,6 +26,7 @@ from .stream import BitvavoStream
 _LOGGER = logging.getLogger(__name__)
 
 RESELECT_DAYS = 60
+SWITCH_MARGIN_PCT = 0.2  # overstappen alleen als de nieuwe kandidaat zoveel %-punt per trade beter is
 HEALTH_DAYS = 365  # houdbaarheid: out-of-sample over het laatste jaar
 HEALTH_REFRESH_DAYS = 30
 HEALTH_MIN_TRADES = 20
@@ -145,7 +146,16 @@ class Trader:
         old_key = f"{plan['strategie']} {plan['tijdschaal']}" if plan else None
         # Na elke nieuwe Lab-run: is er een betere verhandelbare kandidaat (hoogste netto per trade)?
         # Een onbewezen plan maakt sowieso plaats voor een kandidaat.
-        if plan and not force and best and old_key != best and (old_key not in tradable or plan.get("lab_run") != lab_run):
+        net = {f"{r['strategie']} {r['tijdschaal']}": r.get("netto_pct", 0) for r in rows}
+        clearly_better = old_key not in tradable or net.get(best, 0) - net.get(old_key, 0) >= SWITCH_MARGIN_PCT
+        if (
+            plan
+            and not force
+            and best
+            and old_key != best
+            and (old_key not in tradable or plan.get("lab_run") != lab_run)
+            and clearly_better
+        ):
             for e in self.engines():
                 await e.flatten()
                 e.book["last_bar"] = {}

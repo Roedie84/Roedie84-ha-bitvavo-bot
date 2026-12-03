@@ -456,8 +456,15 @@ async def test_better_candidate_after_new_lab_run_takes_over(hass: HomeAssistant
         # 2. zelfde run, andere volgorde: niets gebeurt (alleen na een nieuwe run kijken)
         await trader.async_ensure_plan()
         assert trader.plan["since"] == since
-        # 3. nieuwe run met een betere grid-variant: overstappen, posities dicht, slot telt opnieuw
+        # 3a. nieuwe run, andere kandidaat maar nauwelijks beter (+0,1%-punt): blijven zitten
         better = "grid_trend 1h" if old != "grid_trend 1h" else "grid_brake 1h"
+        mark(better, True, 1.1)
+        rows.sort(key=lambda r: (not r["geslaagd"], -r["netto_pct"]))
+        m.report = {**m.report, "kandidaten": [old, better], "gedraaid_op": "run-1b"}
+        await trader.async_ensure_plan()
+        assert f"{trader.plan['strategie']} {trader.plan['tijdschaal']}" == old and trader.plan["since"] == since
+        assert trader.plan["lab_run"] == "run-1b"
+        # 3b. nieuwe run met een duidelijk betere grid-variant: overstappen, posities dicht, slot telt opnieuw
         mark(better, True, 2.5)
         rows.sort(key=lambda r: (not r["geslaagd"], -r["netto_pct"]))
         m.report = {**m.report, "kandidaten": [old, better], "gedraaid_op": "run-2"}

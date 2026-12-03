@@ -107,7 +107,7 @@ def test_param_specs_are_the_preregistered_ones():
         "donchian": 6, "ema_cross": 4, "rsi_dip": 6, "grid": 6,
         "rel_strength": 3, "donchian_regime": 6, "vol_breakout": 6,
         "donchian_short": 6, "ema_cross_short": 4,
-        "grid_trend": 6, "grid_brake": 6,
+        "grid_trend": 6, "grid_brake": 6, "grid_trail": 6,
     }
     bars = make_bars(1500, seed=9, vol=0.015)
     ctx = Context({"BTC-EUR": bars, "X-EUR": bars})
@@ -212,3 +212,42 @@ def test_grid_variants_run_and_trend_filter_respects_btc_regime():
     assert any(rem) and braked
     # geen enkel lot gekocht in een bar waarvoor de rem (na de vorige bar) aan stond
     assert all(not rem[idx[t.entry_ts] - 1] for t in braked)
+
+
+def _lot_then(path):
+    """50 vlakke bars op 100, dan een dip die een lot op 98 koopt, dan het pad (o,h,l,c)."""
+    bars = [(i * H, 100.0, 100.0, 100.0, 100.0, 1.0) for i in range(50)]
+    bars.append((50 * H, 100.0, 100.0, 97.0, 97.5, 1.0))
+    for j, (o, h, l, c) in enumerate(path):
+        bars.append(((51 + j) * H, o, h, l, c, 1.0))
+    return bars
+
+
+def test_trailing_rides_a_strong_rise_and_beats_the_fixed_target():
+    up = [(97.5 + 2 * j, 99.5 + 2 * j, 97.5 + 2 * j, 99.5 + 2 * j) for j in range(6)] + [(108.0, 108.0, 100.0, 101.0)]
+    bars = _lot_then(up)
+    (fixed,) = simulate_grid(bars, 50, 0.02, 1, 200, Costs())
+    (trail,) = simulate_grid(bars, 50, 0.02, 1, 200, Costs(), trail=True)
+    assert fixed.gross == pytest.approx(0.02)
+    # top na de stijgende bars = 109,5; stop = 109,5 x 0,99 = 108,405; de bar opent al lager (108): verkoop op de open
+    assert trail.gross == pytest.approx(108 / 98 - 1)
+    assert trail.net > fixed.net and trail.cost > fixed.cost  # meer winst, maar duurdere uitstap
+
+
+def test_trailing_in_a_choppy_market_sells_below_target_but_above_floor():
+    chop = [(97.5, 100.2, 97.5, 99.9), (99.9, 99.9, 98.5, 98.8)]  # raakt doel 99,96 en zakt terug
+    bars = _lot_then(chop)
+    (fixed,) = simulate_grid(bars, 50, 0.02, 1, 200, Costs())
+    (trail,) = simulate_grid(bars, 50, 0.02, 1, 200, Costs(), trail=True)
+    stop = max(100.2 * 0.99, 98 * 1.01)
+    assert trail.gross == pytest.approx(stop / 98 - 1) and trail.gross < fixed.gross
+    assert trail.gross > 0.01 - 1e-9  # nooit onder instap + halve stap
+    assert trail.net < fixed.net
+
+
+def test_trailing_has_no_lookahead():
+    bars = make_bars(3000, seed=21, vol=0.012)
+    cut = bars[2000][0]
+    full = [t for t in simulate_grid(bars, 50, 0.02, 3, 200, Costs(), trail=True) if t.exit_ts < cut]
+    part = [t for t in simulate_grid(bars[:2001], 50, 0.02, 3, 200, Costs(), trail=True) if t.exit_ts < cut]
+    assert full == part

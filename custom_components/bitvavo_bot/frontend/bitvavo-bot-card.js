@@ -8,7 +8,7 @@ const LIMITS = [
   ["max_day_loss", "number.bitvavo_bot_max_dagverlies", "Max dagverlies"],
 ];
 const CHECKS = { lab_kandidaat: "Lab heeft een kandidaat", paper_28_dagen: "Paper draait 28 dagen", paper_positief: "Paper netto positief", recent_positief: "Laatste 12 maanden positief" };
-const NAMES = { donchian: "Trend – Donchian-uitbraak", ema_cross: "Trend – EMA-kruising", rsi_dip: "Mean-reversion – RSI-dip", grid: "Grid rond gemiddelde", rel_strength: "Relatieve sterkte (top 3)", donchian_regime: "Trend – Donchian met marktfilter", vol_breakout: "Volatiliteitsuitbraak", grid_trend: "Grid met trendfilter (BTC > 200d)", grid_brake: "Grid met noodrem per markt", donchian_short: "Short – Donchian-uitbraak omlaag", ema_cross_short: "Short – EMA-kruising omlaag" };
+const NAMES = { donchian: "Trend – Donchian-uitbraak", ema_cross: "Trend – EMA-kruising", rsi_dip: "Mean-reversion – RSI-dip", grid: "Grid rond gemiddelde", rel_strength: "Relatieve sterkte (top 3)", donchian_regime: "Trend – Donchian met marktfilter", vol_breakout: "Volatiliteitsuitbraak", grid_trend: "Grid met trendfilter (BTC > 200d)", grid_brake: "Grid met noodrem per markt", grid_trail: "Grid met trailing take-profit", donchian_short: "Short – Donchian-uitbraak omlaag", ema_cross_short: "Short – EMA-kruising omlaag" };
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nf = (v, d = 2) => (v == null || isNaN(v) ? "–" : Number(v).toLocaleString("nl-NL", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -298,9 +298,11 @@ class BitvavoBotCard extends HTMLElement {
     const two = (main, sub, c) => `<div style="color:${c || "#E7EAEE"}">${main}</div><div class="sub2" style="color:${c ? c : MUTED}">${sub}</div>`;
     if (s.tab === "pos") table = rows(b.posities, (p) => {
       let goal = `<span style="color:${MUTED}">geen verkooplimiet</span>`;
-      if (p.doel && p.koers_nu) {
+      if (p.trailing && p.trail_top) {
+        goal = `<div style="color:${UP}">volgt de koers</div><div class="sub2">top ${price(p.trail_top)} · verkoopt onder ${price(p.trail_stop)}</div>`;
+      } else if (p.doel && p.koers_nu) {
         const done = Math.max(0, Math.min(100, (100 * (p.koers_nu - p.koers_in)) / (p.doel - p.koers_in || 1))), togo = (p.doel / p.koers_nu - 1) * 100;
-        goal = `<div>${price(p.doel)} <span style="color:${MUTED}">· nog ${pct(togo)}</span></div><div class="goal" title="Van instapkoers naar verkoopdoel"><i style="width:${done}%"></i></div>`;
+        goal = `<div>${price(p.doel)} <span style="color:${MUTED}">· nog ${pct(togo)}${p.trailing ? " · daarna volgen" : ""}</span></div><div class="goal" title="Van instapkoers naar verkoopdoel"><i style="width:${done}%"></i></div>`;
       }
       return `<tr data-a="market" data-v="${esc(p.markt)}" title="Toon ${esc(p.markt)} in de grafiek"><td><b>${esc(p.markt)}</b>${p.niveau ? `<div class="sub2">gridniveau ${p.niveau}</div>` : ""}</td><td>${two(when(p.sinds), nf(p.aantal, 4) + " stuks")}</td><td>${price(p.koers_in)}</td><td>${two(price(p.koers_nu), p.koers_pct == null ? "" : pct(p.koers_pct), col(p.koers_pct))}</td><td style="min-width:170px">${goal}</td><td>${two(eur(p.inzet), "waarde " + eur(p.waarde))}</td><td>${two(eur(p.resultaat, true), pct(p.pct), col(p.resultaat))}</td></tr>`;
     }, ["Markt", "Gekocht", "Koers in", "Koers nu", "Verkoopdoel", "Inzet", "Resultaat na kosten"], "Geen open posities.") + (b.posities.length ? `<div class="note">Resultaat is wat je overhoudt als je nu verkoopt, na aan- en verkoopkosten (samen ruim 0,5%). Een verse positie begint daarom licht in de min, ook als de koers niet bewoog.</div>` : "");

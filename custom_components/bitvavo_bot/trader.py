@@ -299,7 +299,7 @@ class Trader:
             for e in self.engines():
                 e.roll_day(now, self.prices, self.limits)
                 await e.enforce_day_stop()
-                if e.book["orders"]:
+                if e.book["orders"] or any(p.get("trail") for p in e.book["positions"]):
                     await e.poll()
             self.stream.reset_extremes()
             await self._check_events()
@@ -308,7 +308,8 @@ class Trader:
 
     async def async_fast_tick(self) -> None:
         """Elke paar seconden: paper-limietorders toetsen aan de koersstroom."""
-        if not self.stream.fresh or not self.paper.book["orders"] or self._lock.locked():
+        busy = self.paper.book["orders"] or any(p.get("trail") for p in self.paper.book["positions"])
+        if not self.stream.fresh or not busy or self._lock.locked():
             return
         async with self._lock:
             before = self._signature()

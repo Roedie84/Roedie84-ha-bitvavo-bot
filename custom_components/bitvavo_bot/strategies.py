@@ -292,8 +292,15 @@ def simulate_grid(
     max_hold: int,
     costs: Costs,
     allow: Callable[[int], bool] | None = None,
+    trail: bool = False,
 ) -> list[Trade]:
     """Grid rond een voortschrijdend gemiddelde.
+
+    trail=True: trailing take-profit. Bij het verkoopdoel niet verkopen maar de
+    koers volgen; verkopen (marktorder) zodra hij onder max(top x (1 - stap/2),
+    koopprijs x (1 + stap/2)) zakt. De top telt pas vanaf het einde van een bar,
+    zodat een bar nooit eerst zijn top en daarna zijn bodem kan 'kiezen': bij
+    twijfel geldt de ongunstige volgorde.
 
     Kooplimieten op ref*(1 - k*step) voor k=1..levels (ref = SMA t/m vorige bar),
     elk lot verkoopt op koopprijs*(1+step). Limietorders = maker-fee. Een lot dat
@@ -302,7 +309,7 @@ def simulate_grid(
     closes = [b[4] for b in bars]
     ref = sma(closes, ref_n)
     weight = 1.0 / levels
-    open_lots: dict[int, list] = {}  # level -> [koopprijs, ts, bar-index, laagste koers sindsdien]
+    open_lots: dict[int, list] = {}  # level -> [koopprijs, ts, bar-index, laagste koers sindsdien, top (trailing)]
     trades: list[Trade] = []
 
     def done(lot: list, exit_ts: int, raw_out: float, net: float) -> None:
@@ -318,6 +325,24 @@ def simulate_grid(
             buy_px, buy_i = lot[0], lot[2]
             lot[3] = min(lot[3], l)
             sell_px = buy_px * (1 + step)
+            if trail:
+                peak = lot[4]
+                if peak is not None:
+                    stop = max(peak * (1 - step / 2), buy_px * (1 + step / 2))
+                    if l <= stop:
+                        out = min(stop, o)  # opent de bar al onder de stop: verkoop op de open
+                        done(lot, ts, out, _net(buy_px, out * (1 - costs.slippage), costs.maker, costs.taker))
+                        del open_lots[k]
+                        sold.add(k)
+                        continue
+                    lot[4] = max(peak, h)
+                elif h > sell_px:
+                    lot[4] = h  # doel geraakt: vanaf nu volgen
+                if i - buy_i >= max_hold:
+                    done(lot, ts, c, _net(buy_px, c * (1 - costs.slippage), costs.maker, costs.taker))
+                    del open_lots[k]
+                    sold.add(k)
+                continue
             if h > sell_px:
                 done(lot, ts, sell_px, _net(buy_px, sell_px, costs.maker, costs.maker))
                 del open_lots[k]
@@ -335,7 +360,7 @@ def simulate_grid(
             level_px = r * (1 - k * step)
             if l < level_px:
                 px = min(level_px, o)
-                open_lots[k] = [px, ts, i, min(px, l)]
+                open_lots[k] = [px, ts, i, min(px, l), None]
     last = bars[-1]
     for lot in open_lots.values():
         done(lot, last[0], last[4], _net(lot[0], last[4] * (1 - costs.slippage), costs.maker, costs.taker))
@@ -463,6 +488,12 @@ def param_specs() -> dict[str, dict[str, dict]]:
             for s in (0.02, 0.03, 0.05)
             for lv in (3, 5)
         },
+        # ---- preregistratie v5: grid met trailing take-profit ----
+        "grid_trail": {
+            f"stap{int(s * 1000) / 10}% x{lv}": {"ref_n": 50, "step": s, "levels": lv, "max_hold": 200, "trail": True}
+            for s in (0.02, 0.03, 0.05)
+            for lv in (3, 5)
+        },
         # ---- preregistratie v3: short op margin (alleen gesimuleerd) ----
         "donchian_short": {
             f"in{e}/uit{x}": {"entry_n": e, "exit_n": x} for e in (20, 55, 100) for x in (10, 20)
@@ -486,8 +517,9 @@ HYPOTHESES: tuple[tuple[str, tuple[str, ...], bool, str], ...] = (
     ("ema_cross_short", ("4h", "1d"), False, "v3"),
     ("grid_trend", ("1h", "4h"), False, "v4"),
     ("grid_brake", ("1h", "4h"), False, "v4"),
+    ("grid_trail", ("1h", "4h"), False, "v5"),
 )
-GRID_FAMILY = {"grid", "grid_trend", "grid_brake"}
+GRID_FAMILY = {"grid", "grid_trend", "grid_brake", "grid_trail"}
 POOLED = {h[0] for h in HYPOTHESES if h[2]}
 SHORT = {"donchian_short", "ema_cross_short"}  # alleen te simuleren: Bitvavo biedt margin niet via de API
 
@@ -513,7 +545,7 @@ def compute_target(strategy: str, kwargs: dict, market: str, bars: Sequence[Bar]
 def run_strategy(
     strategy: str, kwargs: dict, market: str, bars: Sequence[Bar], ctx, tf_ms: int, costs: Costs
 ) -> list[Trade]:
-    if strategy == "grid":
+    if strategy in ("grid", "grid_trail"):
         trades = simulate_grid(bars, costs=costs, **kwargs)
     elif strategy == "grid_trend":
         trades = simulate_grid(bars, costs=costs, allow=lambda i: ctx.regime_at(bars[i][0]), **kwargs)
@@ -538,6 +570,7 @@ STRATEGY_LABELS = {
     "grid": "Grid rond gemiddelde",
     "grid_trend": "Grid met trendfilter (BTC > 200d)",
     "grid_brake": "Grid met noodrem per markt",
+    "grid_trail": "Grid met trailing take-profit",
     "rel_strength": "Relatieve sterkte (top 3, wekelijks)",
     "donchian_regime": "Trend – Donchian met marktfilter",
     "vol_breakout": "Volatiliteitsuitbraak",

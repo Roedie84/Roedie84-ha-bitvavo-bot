@@ -192,3 +192,34 @@ live-slot opnieuw. Je krijgt daar een melding van.
 ## Controle van de toets zelf
 24 universums zonder patroon (10 markten × 4 jaar; zijwaarts, stijgend,
 dalend): 0× een vals "kandidaat", bij gemiddeld 2.900–6.900 v4-trades.
+
+---
+
+# Uitslag v4 (27-11-2026, 25 hypotheses)
+
+Kandidaten: grid 1h en grid_brake 1h, met identieke uitslag. De noodrem ging
+in vier jaar nooit af: de grens ligt ten opzichte van het 50-bar-gemiddelde,
+dat in een daling meezakt. grid_trend 1h: +1,449% per trade, p = 0,007, net
+niet significant. De bot bleef op grid 1h.
+
+# Preregistratie v5 – trailing take-profit, vastgelegd op 03-12-2026
+
+| Strategie | Regel | Tijdschaal |
+|---|---|---|
+| grid_trail | Grid zoals v1, maar bij het verkoopdoel (koopprijs + stap) niet verkopen. Vanaf dan de hoogste koers volgen en met een marktorder verkopen zodra de koers onder max(top × (1 − stap/2), koopprijs × (1 + stap/2)) zakt. Tijdstop na 200 bars blijft gelden. | 1h, 4h |
+
+- Parametersets gelijk aan de grid (stap 2/3/5% × 3/5 niveaus).
+- Kosten: de uitstap is een marktorder (0,25% + 0,05% slippage) in plaats van
+  een limietorder (0,15%).
+- Uurcandles tonen niet of binnen een bar eerst de top of eerst de bodem kwam.
+  Daarom telt de top pas vanaf het einde van een bar en wordt de stop getoetst
+  tegen de bodem van de volgende bar; opent een bar al onder de stop, dan wordt
+  op de open verkocht. Dat is de voorzichtige kant: live (koersen per seconde)
+  zal de stop vaak hoger raken.
+- Totaal 27 hypotheses: drempel p < 0,05 / 27 = 0,0019.
+- Slaagt grid_trail met een hoger netto rendement per trade dan de huidige
+  kandidaat, dan stapt de bot over (posities dicht, 28 dagen paper opnieuw).
+
+## Controle van de toets zelf
+24 universums zonder patroon (10 markten × 4 jaar): 0× een vals "kandidaat",
+bij gemiddeld 3.100–4.800 v5-trades.

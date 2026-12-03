@@ -234,3 +234,28 @@ async def test_raising_the_limit_lifts_todays_day_stop():
     assert e.recheck_day_stop(prices, Limits(25.0, 500.0, 10.0)) is True and not e.book["day_paused"]
     e.roll_day(3_000, prices, Limits(25.0, 500.0, 10.0))
     assert not e.book["day_paused"]  # blijft eraf zolang het verlies binnen de grens blijft
+
+
+async def test_live_trailing_take_profit_follows_and_sells():
+    e, prices = make({"A-EUR": 97.0})
+    grid_t = {**GRID, "levels": 1, "trail": True}
+    await e.on_bar("A-EUR", flat(4), "grid", grid_t, LIM, True)
+    (pos,) = e.book["positions"]  # direct gekocht onder niveau 98
+    assert pos["trail"]["target"] == pytest.approx(pos["entry_px"] * 1.02) and not any(o["side"] == "sell" for o in e.book["orders"])
+    for px in (98.0, 98.9):  # nog onder het doel (98,99): niets
+        prices["A-EUR"] = px
+        await e.poll()
+    assert e.book["positions"] and pos["trail"]["peak"] is None
+    for px in (99.2, 102.0, 104.0):  # doel geraakt, top loopt op
+        prices["A-EUR"] = px
+        await e.poll()
+    assert pos["trail"]["peak"] == 104.0 and e.book["positions"]
+    row = e.summary(prices)["posities"][0]
+    assert row["trailing"] and row["trail_top"] == 104.0 and row["trail_stop"] == pytest.approx(104 * 0.99)
+    prices["A-EUR"] = 103.5  # boven de stop
+    await e.poll()
+    assert e.book["positions"]
+    prices["A-EUR"] = 102.9  # onder 102,96
+    await e.poll()
+    assert e.book["positions"] == [] and e.book["trades"][-1]["reden"] == "trailing"
+    assert e.book["trades"][-1]["resultaat"] > 25 * 0.05

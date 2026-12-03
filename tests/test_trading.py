@@ -147,7 +147,7 @@ async def test_state_survives_restart_and_screen_api(hass: HomeAssistant, tmp_pa
         assert [m["market"] for m in o["markets"]] == list(NAMES)
         assert all(m["price"] and m["change"] is not None for m in o["markets"])
         assert o["book"]["gerealiseerd"] == 3.21 and o["limits"]["max_total"] == 500
-        assert len(o["lab"]["resultaten"]) == 25 and o["plan"]["strategie"] == plan["strategie"]
+        assert len(o["lab"]["resultaten"]) == 27 and o["plan"]["strategie"] == plan["strategie"]
         await ws.send_json({"id": 2, "type": "bitvavo_bot/chart", "market": "BTC-EUR", "timeframe": plan["tijdschaal"]})
         c = (await ws.receive_json())["result"]
         assert 100 < len(c["bars"]) <= 600 and len(c["bars"][0]) == 6
@@ -191,7 +191,7 @@ async def test_upgrade_backfills_history_reruns_lab_and_keeps_old_verdict(hass: 
         for market in NAMES:
             cov = m.coverage[market]
             assert cov["candles"] >= 24 * 420 - 1  # oudere historie én de laatste uren bijgehaald
-        assert m.report["preregistratie"] == "v4" and len(m.report["resultaten"]) == 25
+        assert m.report["preregistratie"] == "v5" and len(m.report["resultaten"]) == 27
         old = json.loads((tmp_path / "bitvavo_bot" / "lab_report_v1.json").read_text())
         assert old["beste"] == "grid 1h"
         meta = json.loads((tmp_path / "bitvavo_bot" / "meta.json").read_text())
@@ -264,7 +264,10 @@ async def test_live_push_to_screen_and_fast_paper_fills(hass: HomeAssistant, tmp
         await trader.async_minute()  # terugval op REST werkt
 
         await ws.send_json({"id": 6, "type": "bitvavo_bot/chart", "market": "BTC-EUR", "timeframe": "4h"})
-        c = (await ws.receive_json())["result"]
+        msg = await ws.receive_json()
+        while msg.get("id") != 6 or msg.get("type") != "result":  # de stroom (id 5) kan er tussendoor komen
+            msg = await ws.receive_json()
+        c = msg["result"]
         assert c["tf_ms"] == 4 * 3_600_000 and c["last_hour"] > 0
 
 

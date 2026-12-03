@@ -222,7 +222,7 @@ async def test_exchange_rejection_is_recorded_not_raised():
     await e.on_bar("BTC-EUR", bars(2), "ema_cross", {}, Limits(), True, target=[0, 0])
     await e.on_bar("BTC-EUR", bars(3), "ema_cross", {}, Limits(), True, target=[0, 0, 1])
     assert e.book["positions"] == []
-    assert "Insufficient balance" in e.book["last_error"]
+    assert e.book["last_error"] is None and e.book["saldo_op"] == 0  # saldo 0: niet geprobeerd, geen foutmelding
 
 
 async def test_paper_market_orders_use_real_bid_ask_and_depth():

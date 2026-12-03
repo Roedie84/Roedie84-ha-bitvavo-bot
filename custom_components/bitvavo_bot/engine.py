@@ -36,6 +36,12 @@ class Limits:
 
 
 MIN_LOT = 5.5  # Bitvavo neemt geen orders onder € 5 aan
+CASH_MARGIN = 1.0035  # kosten + afronding bovenop een koop
+
+
+def _no_balance(err: Exception) -> bool:
+    t = str(err).lower()
+    return "code 216" in t or "sufficient balance" in t
 
 
 class BrokerError(Exception):
@@ -80,6 +86,49 @@ class Engine:
         self.broker = broker
         self.name = name
         self.exit_cost = EXIT_COST  # taker + slippage; wordt bijgesteld op de echte kosten
+        self._cash: float | None = None  # vrij euro-saldo (alleen live); None = geen grens
+        self._cash_out = False  # Bitvavo meldde te weinig saldo: deze cyclus niet meer kopen
+
+    async def _load_cash(self) -> None:
+        """Begin van een cyclus: vrij saldo ophalen bij brokers die dat kennen."""
+        self._cash_out = False
+        getter = getattr(self.broker, "eur_available", None)
+        if getter is None:
+            self._cash = None
+            return
+        try:
+            self._cash = await getter()
+        except BrokerError as err:
+            _LOGGER.debug("[%s] saldo niet op te halen: %s", self.name, err)
+            self._cash = None
+
+    def _buy_amount(self, limits: Limits) -> float | None:
+        """Bedrag voor de volgende koop: max per koop, maar nooit meer dan het vrije saldo."""
+        if self._cash_out:
+            return None
+        q = limits.max_per_buy
+        if self._cash is not None:
+            q = min(q, self._cash / CASH_MARGIN - 0.05)
+            if q < MIN_LOT:
+                # geen fout: het budget is gewoon op. Alleen loggen, geen melding.
+                self._cash_out = True
+                self.book["saldo_op"] = round(self._cash, 2)
+                _LOGGER.info("[%s] vrij saldo € %.2f: deze ronde geen aankopen", self.name, self._cash)
+                return None
+            self.book["saldo_op"] = None
+        return q if q >= MIN_LOT else None
+
+    def _spent(self, quote: float) -> None:
+        if self._cash is not None:
+            self._cash -= quote * CASH_MARGIN
+
+    def _buy_failed(self, market: str, err: BrokerError) -> None:
+        if _no_balance(err):
+            if not self._cash_out:
+                self._error(f"{market}: te weinig saldo op Bitvavo, deze ronde geen aankopen meer")
+            self._cash_out = True
+        else:
+            self._error(f"{market}: {err}")
 
     # ----------------------------------------------------------------- inzicht
 
@@ -141,6 +190,7 @@ class Engine:
             "posities": [self._position_row(p, prices) for p in b["positions"]],
             "laatste_trades": b["trades"][-10:][::-1],
             "gem_in_markt": self._avg_in_market(),
+            "saldo_op": b.get("saldo_op"),
             **({} if light else {"verloop": b.get("equity", [])[-720:]}),
         }
 
@@ -320,6 +370,8 @@ class Engine:
         if not bars:
             return
         limits = self.effective(limits)
+        if allow_buy:
+            await self._load_cash()
         b = self.book
         last_seen = b["last_bar"].get(market)
         bar_ts = bars[-1][0]
@@ -331,7 +383,7 @@ class Engine:
             else:
                 await self._signal_bar(market, bars, strategy, kwargs, limits, allow_buy, last_seen, target)
         except BrokerError as err:
-            self._error(f"{market}: {err}")
+            self._buy_failed(market, err)
         b["last_bar"][market] = bar_ts
 
     async def _signal_bar(self, market, bars, strategy, kwargs, limits, allow_buy, last_seen, target=None) -> None:
@@ -352,8 +404,10 @@ class Engine:
             for i in range(1, len(bars))
             if bars[i][0] > last_seen
         )
-        if fresh and self._may_buy(limits, allow_buy):
-            fill = await self.broker.market_buy(market, limits.max_per_buy)
+        quote = self._buy_amount(limits) if fresh and self._may_buy(limits, allow_buy) else None
+        if quote:
+            fill = await self.broker.market_buy(market, quote)
+            self._spent(quote)
             if fill:
                 self._open_position(market, fill, None, bars[-1][0])
 
@@ -403,14 +457,19 @@ class Engine:
         taken = {p["level"] for p in b["positions"] if p["market"] == market}
         if k in taken or k in ctx["sold"] or not self._may_buy(limits, allow_buy):
             return
+        quote = self._buy_amount(limits)
+        if not quote:
+            return
         level_px = ctx["ref"] * (1 - k * kwargs["step"])
         if ctx["price"] is not None and ctx["price"] <= level_px:
-            fill = await self.broker.market_buy(market, limits.max_per_buy)
+            fill = await self.broker.market_buy(market, quote)
+            self._spent(quote)
             if fill:
                 pos = self._open_position(market, fill, k, ctx["bar_ts"])
                 await self._place_take_profit(pos, kwargs["step"], kwargs.get("trail", False))
             return
-        order = await self.broker.limit_buy(market, level_px, limits.max_per_buy)
+        order = await self.broker.limit_buy(market, level_px, quote)
+        self._spent(quote)
         if order:
             now = _now_ms()
             order.update(
@@ -447,6 +506,8 @@ class Engine:
             b["last_bar"][market] = bars[-1][0]
             if ctx:
                 todo.append(ctx)
+        if allow_buy and todo:
+            await self._load_cash()  # na het intrekken van oude kooporders: dan is dat geld weer vrij
         for k in range(1, max((c["kwargs"]["levels"] for c in todo), default=0) + 1):
             for ctx in todo:
                 if k > ctx["kwargs"]["levels"]:
@@ -454,7 +515,7 @@ class Engine:
                 try:
                     await self._grid_place(ctx, k, limits, allow_buy)
                 except BrokerError as err:
-                    self._error(f"{ctx['market']}: {err}")
+                    self._buy_failed(ctx["market"], err)
 
     def record_equity(self, now_ms: int, prices: dict[str, float]) -> None:
         """Bewaar het resultaat per uur voor de grafiek; oudere punten worden uitgedund."""

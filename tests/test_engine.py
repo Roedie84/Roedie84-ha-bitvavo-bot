@@ -280,3 +280,37 @@ def test_profit_is_reinvested_and_loss_shrinks_budget():
     assert eff.max_per_buy == pytest.approx(5.5)  # dan kan er niets meer gekocht worden
     e.reset_growth()
     assert e.effective(lim).max_total == pytest.approx(100)
+
+
+async def test_buys_respect_free_balance_and_stop_after_refusal():
+    from custom_components.bitvavo_bot.engine import BrokerError
+
+    class CashBroker(PaperBroker):
+        cash = 33.0
+        calls = 0
+
+        async def eur_available(self):
+            return self.cash
+
+    lim = Limits(max_per_buy=25.0, max_total=100.0, max_day_loss=50.0)
+    grid3 = {**GRID, "levels": 3}
+    items = [(m, flat(4), grid3) for m in ("A-EUR", "B-EUR", "C-EUR")]
+    prices = {"A-EUR": 100.0, "B-EUR": 100.0, "C-EUR": 100.0}
+    e = Engine(new_book(0), CashBroker(prices), "live")
+    await e.on_grid_bars(items, lim, True)
+    amounts = sorted(round(o["price"] * o["amount"], 1) for o in e.book["orders"])
+    # € 33 vrij: één koop van 25, daarna de rest (~7,8), daarna niets meer
+    assert len(amounts) == 2 and amounts[-1] == pytest.approx(25, abs=0.2) and 7 < amounts[0] < 8.1
+
+    class RefusingBroker(PaperBroker):
+        calls = 0
+
+        async def limit_buy(self, market, price, quote):
+            self.calls += 1
+            raise BrokerError("You do not have sufficient balance to complete this operation. (code 216, HTTP 400)")
+
+    br = RefusingBroker(dict(prices))
+    e2 = Engine(new_book(0), br, "live")
+    await e2.on_grid_bars(items, lim, True)
+    assert br.calls == 1  # na de eerste weigering geen nieuwe pogingen meer deze ronde
+    assert "te weinig saldo" in e2.book["last_error"]

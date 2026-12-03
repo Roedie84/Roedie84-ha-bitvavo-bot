@@ -190,6 +190,36 @@ async def test_limit_orders_tick_postonly_poll_cancel():
     assert late["status"] == "filled" and late["amount"] > 0
 
 
+async def test_cancel_waits_for_bitvavo_to_process_it(monkeypatch):
+    from custom_components.bitvavo_bot import brokers
+
+    monkeypatch.setattr(brokers, "CANCEL_WAITS", (0, 0, 0, 0))
+    ex = FakeExchange()
+    b = broker(ex)
+    buy = await b.limit_buy("BTC-EUR", 78000, 25)
+    order = {**buy, "market": "BTC-EUR", "side": "buy"}
+    real = ex.request
+    seen = {"get": 0}
+
+    async def slow(method, path, params=None, body=None):
+        if method == "DELETE":
+            return {"orderId": params["orderId"]}  # aangenomen, maar nog niet verwerkt
+        if method == "GET" and path == "/order":
+            seen["get"] += 1
+            if seen["get"] == 2:
+                ex.orders[params["orderId"]]["status"] = "canceled"  # Bitvavo is klaar
+        return await real(method, path, params, body)
+
+    ex.request = slow
+    res = await b.cancel(order)
+    assert res["status"] == "canceled" and seen["get"] == 2
+    # blijft hij open, dan pas na alle controles een fout
+    buy2 = await b.limit_buy("BTC-EUR", 77000, 25)
+    seen["get"] = -100
+    with pytest.raises(BrokerError, match="staat nog open"):
+        await b.cancel({**buy2, "market": "BTC-EUR", "side": "buy"})
+
+
 async def test_engine_end_to_end_on_live_broker():
     ex = FakeExchange()
     prices = {"BTC-EUR": 80000.0}

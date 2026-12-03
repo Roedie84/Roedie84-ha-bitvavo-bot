@@ -1,8 +1,8 @@
 """Brokers: paper (gesimuleerd op live koersen) en live (echte Bitvavo-orders)."""
-
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
@@ -10,6 +10,8 @@ from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from .api import BitvavoApiError, BitvavoError, BitvavoNetworkError, BitvavoPrivateClient
 from .engine import BrokerError
 from .strategies import Costs
+
+_LOGGER = logging.getLogger(__name__)
 
 QUOTE_MAX_AGE = 120  # seconden dat een bied/laat-stand bruikbaar is
 DEPTH_PENALTY = 0.001  # toeslag als de order groter is dan wat er tegen de beste prijs ligt
@@ -102,6 +104,9 @@ def _to_tick(price: float, tick: str, up: bool) -> Decimal:
 
 def _s(d: Decimal) -> str:
     return format(d.normalize(), "f")
+
+
+CANCEL_WAITS = (0.5, 1.0, 2.0, 0.0)  # pauzes tussen de controles na annuleren
 
 
 class LiveBroker:
@@ -272,11 +277,14 @@ class LiveBroker:
             await self._c.request(
                 "DELETE", "/order", {"market": order["market"], "orderId": order["id"], "operatorId": OPERATOR_ID}
             )
-        except BitvavoApiError:
-            pass  # al gevuld of al weg: de status hieronder is leidend
+        except BitvavoApiError as err:
+            _LOGGER.debug("annuleren %s: %s", order["market"], err)  # al gevuld of al weg: de status is leidend
         except BitvavoNetworkError as err:
             raise BrokerError(str(err)) from err
-        res = self._result(order["market"], await self._get(order["market"], order["id"]))
-        if res["status"] == "open":
-            raise BrokerError(f"order {order['market']} staat nog open na annuleren")
-        return res
+        # Bitvavo verwerkt het annuleren met een kleine vertraging: even nakijken
+        for wait in CANCEL_WAITS:
+            res = self._result(order["market"], await self._get(order["market"], order["id"]))
+            if res["status"] != "open":
+                return res
+            await asyncio.sleep(wait)
+        raise BrokerError(f"order {order['market']} staat nog open na annuleren")

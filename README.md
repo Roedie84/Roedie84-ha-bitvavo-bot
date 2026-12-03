@@ -12,6 +12,7 @@ Lab en handelt daarna zelf: standaard **paper** (gesimuleerd op live koersen),
 | 0.4 | Preregistratie v2: 3 nieuwe strategieën (relatieve sterkte, trend met marktfilter, volatiliteitsuitbraak), 4 jaar historie, automatisch overstappen op een Lab-kandidaat |
 | 0.5 | Grafiek met muisfuncties: kruisdraad, uitlezing per candle, zoomen, slepen |
 | 0.6 | Directe koersstroom van Bitvavo: koersen per transactie, lopende candle in de grafiek, scherm ververst per seconde, paper-orders elke 5 s getoetst |
+| 0.12.3 | Annuleren wacht tot Bitvavo het verwerkt heeft (geen valse fout "staat nog open na annuleren") |
 | 0.12.2 | Trailing take-profit elke seconde bewaakt op de koersstroom, ook live (was live 1× per minuut) |
 | 0.12.1 | Live: nooit meer kopen dan het vrije euro-saldo; na een saldoweigering van Bitvavo geen nieuwe pogingen die ronde |
 | 0.12 | Winst herinvesteren: budget, bedrag per koop en dagverlies groeien mee met de gerealiseerde winst (en krimpen bij verlies) |

@@ -35,7 +35,7 @@ def ws_overview(hass, connection, msg) -> None:
     data.update(
         {
             "version": VERSION,
-            "data": {"status": m.status, "progress": m.progress, "candles": m.total_candles, "error": m.error},
+            "data": {"status": m.status, "progress": m.progress, "fine": m.fine_progress, "candles": m.total_candles, "error": m.error},
             "lab": {
                 "oordeel": m.verdict,
                 "beste": r.get("beste"),
@@ -45,7 +45,7 @@ def ws_overview(hass, connection, msg) -> None:
                 "hefboom": r.get("hefboom"),
                 "resultaten": [
                     {k: v for k, v in row.items() if k not in ("checks", "gekozen")}
-                    for row in r.get("resultaten", [])
+                    for row in r.get("resultaten", []) + ((r.get("kwartier") or {}).get("referentie") or [])
                 ],
             },
         }

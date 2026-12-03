@@ -16,6 +16,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from .api import BitvavoError, BitvavoPublicClient
 from .const import (
     CANDLE_MS,
+    FINE_INTERVAL,
+    INTERVAL_MS,
     CONF_HISTORY_DAYS,
     CONF_MARKET_COUNT,
     CONF_MARKETS,
@@ -31,7 +33,7 @@ from .const import (
     VERDICT_NONE,
     VERDICT_RUNNING,
 )
-from .lab import PREREG, run_lab
+from .lab import FINE_DAYS, PREREG, run_fine, run_lab
 from .store import Store
 from .trader import Trader
 
@@ -59,6 +61,7 @@ class BitvavoBotManager:
         self.lab_running = False
         self.ready = False  # pas waar als de opgeslagen stand is ingelezen
         self._lock = asyncio.Lock()
+        self.fine_progress = ""  # v6: kwartierhistorie ophalen (los van de handel)
         self.trader = Trader(hass, self)
 
     # ------------------------------------------------------------ eigenschappen
@@ -104,7 +107,11 @@ class BitvavoBotManager:
         await self.async_update_data()
         stale = self.report is None or self.report.get("preregistratie") != PREREG
         if stale and self.status == STATUS_IDLE and self.total_candles:
-            await self.async_run_lab()
+            if self.report is None:
+                await self.async_run_lab()  # eerste keer: zonder uitslag valt er niets te handelen
+            else:
+                # de handel loopt door op de vorige uitslag; het nieuwe Lab draait ernaast
+                self.entry.async_create_background_task(self.hass, self.async_run_lab(), f"{DOMAIN}_lab")
         await self.async_trade_cycle()
 
     async def async_hourly(self) -> None:
@@ -179,6 +186,31 @@ class BitvavoBotManager:
                 await self._refresh_coverage()
                 self._notify()
 
+    async def async_update_fine(self) -> None:
+        """v6: kwartiercandles (2 jaar) voor het Lab. Alleen bij een Lab-run, niet elk uur,
+        en buiten de datavergrendeling: de handel wacht hier nooit op."""
+        size = INTERVAL_MS[FINE_INTERVAL]
+        now_ms = int(time.time() * 1000)
+        floor_ms = now_ms - FINE_DAYS * 86_400_000
+        for idx, market in enumerate(self.markets, 1):
+            self.fine_progress = f"kwartierdata {market} ({idx}/{len(self.markets)})"
+            self._notify()
+            try:
+                edges = await self.hass.async_add_executor_job(self.store.fine_edges, market, FINE_INTERVAL)
+                rows: list = []
+                if edges is None or edges[0] > floor_ms + size * 4:
+                    rows += await self.client.candles(market, floor_ms, edges[0] if edges else now_ms, FINE_INTERVAL)
+                if edges and edges[1] + size < now_ms:
+                    rows += await self.client.candles(market, edges[1] + size, now_ms, FINE_INTERVAL)
+                if rows:
+                    await self.hass.async_add_executor_job(
+                        self.store.merge_candles, market, rows, FINE_INTERVAL, floor_ms
+                    )
+            except BitvavoError as err:
+                _LOGGER.warning("Kwartierdata %s ophalen mislukt: %s", market, err)
+        self.fine_progress = ""
+        self._notify()
+
     # ---------------------------------------------------------------- markten
 
     def resized_markets(self, ranked: list[str], count: int) -> list[str]:
@@ -246,11 +278,52 @@ class BitvavoBotManager:
 
             self.report = await self.hass.async_add_executor_job(_work)
             self._announce()
+            await self.async_update_fine()
+
+            def _fine() -> dict:
+                hour = {m: [tuple(r) for r in self.store.load_candles(m)] for m in self.markets}
+                report = dict(self.report)
+                fine = run_fine(
+                    lambda m: self.store.load_candles(m, FINE_INTERVAL), hour, report["alpha_gecorrigeerd"]
+                )
+                fine["oos_van"], fine["oos_tot"] = _iso(fine["oos_van"]), _iso(fine["oos_tot"])
+                report["kwartier"] = fine
+                report["resultaten"] = sorted(
+                    report["resultaten"] + fine["rijen"], key=lambda r: (not r["geslaagd"], -r["netto_pct"])
+                )
+                extra = [f"{r['strategie']} {r['tijdschaal']}" for r in fine["rijen"] if r["geslaagd"]]
+                report["kandidaten"] = report["kandidaten"] + extra
+                if extra:
+                    report["oordeel"] = "kandidaat"
+                self.store.save_report(report)
+                return report
+
+            self.report = await self.hass.async_add_executor_job(_fine)
+            self._announce_fine()
         except Exception:  # noqa: BLE001 - het Lab mag HA nooit onderuit halen
             _LOGGER.exception("Lab-run mislukt")
         finally:
             self.lab_running = False
             self._notify()
+
+    def _announce_fine(self) -> None:
+        fine = (self.report or {}).get("kwartier") or {}
+        if not fine.get("rijen"):
+            return
+        fmt = lambda r: (  # noqa: E731
+            f"- {'✓' if r['geslaagd'] else '✕'} {r['naam']} {r['tijdschaal']}: "
+            f"{r['netto_pct']:+.3f}% per trade, {r['trades']} trades, p = {r['p']}"
+        )
+        body = (
+            f"Preregistratie v6, kwartierbars over 2 jaar ({fine['markten']} markten):\n"
+            + "\n".join(fmt(r) for r in fine["rijen"])
+            + "\n\nTer vergelijking, de uurstrategie over dezelfde periode:\n"
+            + "\n".join(fmt(r) for r in fine.get("referentie", []))
+            + "\n\nDeze varianten zijn eerst onderzoek: de bot stapt er niet zelf op over."
+        )
+        persistent_notification.async_create(
+            self.hass, body, title="Bitvavo Bot – Lab v6 (kwartier)", notification_id=f"{DOMAIN}_lab_v6"
+        )
 
     def _announce(self) -> None:
         r = self.report or {}

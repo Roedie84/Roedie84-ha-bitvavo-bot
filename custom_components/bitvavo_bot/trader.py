@@ -20,7 +20,7 @@ from .api import BitvavoError, BitvavoPrivateClient
 from .brokers import LiveBroker, PaperBroker
 from .engine import BrokerError, Engine, Limits, new_book
 from .lab import DAY_MS, TIMEFRAMES, Context, closed_bars, recent_performance, resample, select_params
-from .strategies import GRID_FAMILY, SHORT, STRATEGY_LABELS, Costs, brake_series, compute_target, ema, param_specs, sma
+from .strategies import GRID_FAMILY, RESEARCH_KEYS, SHORT, STRATEGY_LABELS, Costs, brake_series, compute_target, ema, param_specs, sma
 from .stream import BitvavoStream
 
 _LOGGER = logging.getLogger(__name__)
@@ -139,8 +139,13 @@ class Trader:
         now = int(time.time() * 1000)
         plan = self.plan
         # Short-hypotheses zijn alleen gesimuleerd: Bitvavo biedt margin niet via de API.
-        tradable = [k for k in report.get("kandidaten", []) if k.split(" ")[0] not in SHORT]
-        rows = [r for r in report.get("resultaten", []) if r["strategie"] not in SHORT]
+        # v6-kwartiervarianten zijn onderzoek: de handelsmotor voert ze (nog) niet uit.
+        tradable = [k for k in report.get("kandidaten", []) if k.split(" ")[0] not in SHORT and k not in RESEARCH_KEYS]
+        rows = [
+            r
+            for r in report.get("resultaten", [])
+            if r["strategie"] not in SHORT and f"{r['strategie']} {r['tijdschaal']}" not in RESEARCH_KEYS
+        ]
         best = next((f"{r['strategie']} {r['tijdschaal']}" for r in rows if r.get("geslaagd")), None)
         lab_run = report.get("gedraaid_op")
         old_key = f"{plan['strategie']} {plan['tijdschaal']}" if plan else None

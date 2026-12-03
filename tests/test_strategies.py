@@ -107,7 +107,7 @@ def test_param_specs_are_the_preregistered_ones():
         "donchian": 6, "ema_cross": 4, "rsi_dip": 6, "grid": 6,
         "rel_strength": 3, "donchian_regime": 6, "vol_breakout": 6,
         "donchian_short": 6, "ema_cross_short": 4,
-        "grid_trend": 6, "grid_brake": 6, "grid_trail": 6,
+        "grid_trend": 6, "grid_brake": 6, "grid_trail": 6, "grid_snel": 6, "grid_trail_snel": 6,
     }
     bars = make_bars(1500, seed=9, vol=0.015)
     ctx = Context({"BTC-EUR": bars, "X-EUR": bars})

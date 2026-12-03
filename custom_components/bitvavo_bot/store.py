@@ -16,11 +16,11 @@ class Store:
     def ensure(self) -> None:
         self._candles.mkdir(parents=True, exist_ok=True)
 
-    def _path(self, market: str) -> Path:
-        return self._candles / f"{market}_1h.json.gz"
+    def _path(self, market: str, interval: str = "1h") -> Path:
+        return self._candles / f"{market}_{interval}.json.gz"
 
-    def load_candles(self, market: str) -> list[list[float]]:
-        path = self._path(market)
+    def load_candles(self, market: str, interval: str = "1h") -> list[list[float]]:
+        path = self._path(market, interval)
         if not path.exists():
             return []
         try:
@@ -29,16 +29,22 @@ class Store:
         except (OSError, ValueError, EOFError):
             return []
 
-    def save_candles(self, market: str, rows: list[list[float]]) -> None:
+    def save_candles(self, market: str, rows: list[list[float]], interval: str = "1h") -> None:
         self.ensure()
-        self._atomic(self._path(market), rows, compress=True)
+        self._atomic(self._path(market, interval), rows, compress=True)
 
-    def merge_candles(self, market: str, new_rows: list[list[float]]) -> list[list[float]]:
-        merged = {int(r[0]): r for r in self.load_candles(market)}
+    def merge_candles(
+        self, market: str, new_rows: list[list[float]], interval: str = "1h", keep_from: int | None = None
+    ) -> list[list[float]]:
+        merged = {int(r[0]): r for r in self.load_candles(market, interval)}
         merged.update({int(r[0]): r for r in new_rows})
-        rows = [merged[k] for k in sorted(merged)]
-        self.save_candles(market, rows)
+        rows = [merged[k] for k in sorted(merged) if keep_from is None or k >= keep_from]
+        self.save_candles(market, rows, interval)
         return rows
+
+    def fine_edges(self, market: str, interval: str) -> tuple[int, int] | None:
+        rows = self.load_candles(market, interval)
+        return (int(rows[0][0]), int(rows[-1][0])) if rows else None
 
     def load_json(self, name: str) -> dict | None:
         path = self._base / name

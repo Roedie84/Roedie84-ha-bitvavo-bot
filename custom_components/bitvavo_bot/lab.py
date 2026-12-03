@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from bisect import bisect_right
 
 from .strategies import (
+    FINE_HYPOTHESES,
+    FINE_MS,
     HYPOTHESES,
     POOLED,
     SHORT,
@@ -120,7 +122,8 @@ def closed_bars(hour_bars: Sequence[Bar], factor: int, base_ms: int = 3_600_000)
     return out
 
 
-PREREG = "v5"
+PREREG = "v6"
+FINE_DAYS = 730  # v6: kwartierhistorie van 2 jaar
 REGIME_MARKET = "BTC-EUR"
 REGIME_DAYS = 200
 TOP_N = 3
@@ -329,11 +332,64 @@ def recent_performance(
     }
 
 
+def evaluate(strat, tf, prereg, pooled, drifts, chosen_all, alpha_corr, cfg) -> dict:
+    """De 7 eisen voor één hypothese, op haar out-of-sample trades."""
+    pooled_excess = [excess(t, drifts.get(t.market, 0.0)) for t in pooled]
+    by_market: dict[str, list[Trade]] = {}
+    for t in pooled:
+        by_market.setdefault(t.market, []).append(t)
+    per_market_mean = {m: _mean([t.net for t in ts]) for m, ts in by_market.items()}
+    per_market_total = [_compound(ts) for ts in by_market.values()]
+
+    nets = [t.net for t in pooled]
+    weeks = weekly_means(pooled, pooled_excess)
+    t_stat, p = p_value_positive(weeks)
+    mean_net = _mean(nets)
+    mean_alpha = _mean(pooled_excess)
+    pos_share = (
+        sum(1 for v in per_market_mean.values() if v > 0) / len(per_market_mean)
+        if per_market_mean
+        else 0.0
+    )
+    half = len(pooled) // 2
+    h1, h2 = _mean([t.net for t in pooled[:half]]), _mean([t.net for t in pooled[half:]])
+    checks = {
+        "genoeg_trades": len(nets) >= cfg.min_oos_trades,
+        "genoeg_weken": len(weeks) >= cfg.min_weeks,
+        "netto_positief": mean_net > 0,
+        "beter_dan_markt": mean_alpha > 0,
+        "significant": p < alpha_corr,
+        "breed_over_markten": pos_share >= cfg.min_market_share,
+        "stabiel_beide_helften": half > 0 and h1 > 0 and h2 > 0,
+    }
+    return (
+        {
+            "strategie": strat,
+            "naam": STRATEGY_LABELS.get(strat, strat),
+            "tijdschaal": tf,
+            "versie": prereg,
+            "short": strat in SHORT,
+            "trades": len(nets),
+            "netto_pct": round(mean_net * 100, 3),
+            "alpha_pct": round(mean_alpha * 100, 3),
+            "winst_pct_trades": round(100 * sum(1 for x in nets if x > 0) / len(nets), 1) if nets else 0.0,
+            "weken": len(weeks),
+            "t": round(t_stat, 2) if math.isfinite(t_stat) else 99.0,
+            "p": round(p, 5),
+            "markten_positief_pct": round(pos_share * 100),
+            "totaal_pct": round(_mean(per_market_total) * 100, 1) if per_market_total else 0.0,
+            "geslaagd": all(checks.values()),
+            "checks": checks,
+            "gekozen": dict(sorted(chosen_all.items(), key=lambda kv: -kv[1])[:3]),
+        }
+    )
+
+
 def run_lab(data: Mapping[str, Sequence[Bar]], cfg: LabConfig | None = None) -> dict:
     """Draai het volledige Lab. data: markt -> uurbars (oplopend)."""
     cfg = cfg or LabConfig()
     specs = param_specs()
-    n_hyp = sum(len(tfs) for _, tfs, _, _ in HYPOTHESES)
+    n_hyp = sum(len(tfs) for _, tfs, _, _ in HYPOTHESES) + len(FINE_HYPOTHESES)
     alpha_corr = cfg.alpha / n_hyp
     data = {m: b for m, b in data.items() if len(b) > 0}
     ctx = Context(data)
@@ -370,55 +426,7 @@ def run_lab(data: Mapping[str, Sequence[Bar]], cfg: LabConfig | None = None) -> 
 
             pooled = sorted(pooled, key=lambda t: t.entry_ts)
             oos_by_key[f"{strat} {tf}"] = pooled
-            pooled_excess = [excess(t, drifts.get(t.market, 0.0)) for t in pooled]
-            by_market: dict[str, list[Trade]] = {}
-            for t in pooled:
-                by_market.setdefault(t.market, []).append(t)
-            per_market_mean = {m: _mean([t.net for t in ts]) for m, ts in by_market.items()}
-            per_market_total = [_compound(ts) for ts in by_market.values()]
-
-            nets = [t.net for t in pooled]
-            weeks = weekly_means(pooled, pooled_excess)
-            t_stat, p = p_value_positive(weeks)
-            mean_net = _mean(nets)
-            mean_alpha = _mean(pooled_excess)
-            pos_share = (
-                sum(1 for v in per_market_mean.values() if v > 0) / len(per_market_mean)
-                if per_market_mean
-                else 0.0
-            )
-            half = len(pooled) // 2
-            h1, h2 = _mean([t.net for t in pooled[:half]]), _mean([t.net for t in pooled[half:]])
-            checks = {
-                "genoeg_trades": len(nets) >= cfg.min_oos_trades,
-                "genoeg_weken": len(weeks) >= cfg.min_weeks,
-                "netto_positief": mean_net > 0,
-                "beter_dan_markt": mean_alpha > 0,
-                "significant": p < alpha_corr,
-                "breed_over_markten": pos_share >= cfg.min_market_share,
-                "stabiel_beide_helften": half > 0 and h1 > 0 and h2 > 0,
-            }
-            results.append(
-                {
-                    "strategie": strat,
-                    "naam": STRATEGY_LABELS.get(strat, strat),
-                    "tijdschaal": tf,
-                    "versie": prereg,
-                    "short": strat in SHORT,
-                    "trades": len(nets),
-                    "netto_pct": round(mean_net * 100, 3),
-                    "alpha_pct": round(mean_alpha * 100, 3),
-                    "winst_pct_trades": round(100 * sum(1 for x in nets if x > 0) / len(nets), 1) if nets else 0.0,
-                    "weken": len(weeks),
-                    "t": round(t_stat, 2) if math.isfinite(t_stat) else 99.0,
-                    "p": round(p, 5),
-                    "markten_positief_pct": round(pos_share * 100),
-                    "totaal_pct": round(_mean(per_market_total) * 100, 1) if per_market_total else 0.0,
-                    "geslaagd": all(checks.values()),
-                    "checks": checks,
-                    "gekozen": dict(sorted(chosen_all.items(), key=lambda kv: -kv[1])[:3]),
-                }
-            )
+            results.append(evaluate(strat, tf, prereg, pooled, drifts, chosen_all, alpha_corr, cfg))
 
     results.sort(key=lambda r: (not r["geslaagd"], -r["netto_pct"]))
     candidates = [r for r in results if r["geslaagd"]]
@@ -452,4 +460,72 @@ def run_lab(data: Mapping[str, Sequence[Bar]], cfg: LabConfig | None = None) -> 
         "beste": f"{best['strategie']} {best['tijdschaal']}" if best else None,
         "beste_netto_pct": best["netto_pct"] if best else None,
         "resultaten": results,
+    }
+
+
+REFERENCE_KEYS = (("grid_trail", "1h"), ("grid", "1h"))
+
+
+def run_fine(
+    load_fine: Callable[[str], Sequence[Bar]],
+    hour_data: Mapping[str, Sequence[Bar]],
+    alpha_corr: float,
+    cfg: LabConfig | None = None,
+) -> dict:
+    """Preregistratie v6: grid-varianten op kwartierbars (2 jaar).
+
+    load_fine(markt) levert de kwartierbars; markt voor markt, zodat er nooit
+    meer dan één markt aan kwartierdata in het geheugen staat. Ter vergelijking
+    draaien de huidige uurstrategieën over exact dezelfde periode mee
+    ('referentie': telt niet als hypothese en kan geen kandidaat worden)."""
+    cfg = cfg or LabConfig()
+    specs = param_specs()
+    oos: dict[str, list[Trade]] = {f"{s} {t}": [] for s, t in FINE_HYPOTHESES}
+    chosen: dict[str, dict[str, int]] = {k: {} for k in oos}
+    drifts: dict[str, float] = {}
+    starts: dict[str, int] = {}
+    span: list[int] = []
+    for market in hour_data:
+        bars = [tuple(b) for b in load_fine(market)]
+        if len(bars) < 300 or not folds(bars[0][0], bars[-1][0], cfg):
+            continue
+        fl = folds(bars[0][0], bars[-1][0], cfg)
+        drifts[market] = market_drift(bars, fl[0][1], fl[-1][2])
+        starts[market] = bars[0][0]
+        span += [fl[0][1], fl[-1][2]]
+        for strat, tf in FINE_HYPOTHESES:
+            per_param = {
+                name: run_strategy(strat, kw, market, bars, None, FINE_MS, cfg.costs)
+                for name, kw in specs[strat].items()
+            }
+            trades, ch = walk_forward(per_param, fl, cfg)
+            key = f"{strat} {tf}"
+            oos[key] += trades
+            for k, v in ch.items():
+                chosen[key][k] = chosen[key].get(k, 0) + v
+        del bars
+    rows = [
+        evaluate(s, t, "v6", sorted(oos[f"{s} {t}"], key=lambda x: x.entry_ts), drifts, chosen[f"{s} {t}"], alpha_corr, cfg)
+        for s, t in FINE_HYPOTHESES
+    ]
+    # referentie: dezelfde uurstrategieën, maar alleen over de kwartierperiode
+    trimmed = {m: [b for b in hour_data[m] if b[0] >= starts[m]] for m in starts}
+    trimmed = {m: b for m, b in trimmed.items() if len(b) >= 300 and folds(b[0][0], b[-1][0], cfg)}
+    ref_drift = {
+        m: market_drift(b, folds(b[0][0], b[-1][0], cfg)[0][1], folds(b[0][0], b[-1][0], cfg)[-1][2])
+        for m, b in trimmed.items()
+    }
+    refs = []
+    for strat, tf in REFERENCE_KEYS:
+        trades, ch = _oos_trades(strat, specs[strat], False, trimmed, None, 3_600_000, cfg)
+        row = evaluate(strat, tf, "referentie", sorted(trades, key=lambda x: x.entry_ts), ref_drift, ch, alpha_corr, cfg)
+        row["referentie"] = True
+        row["geslaagd"] = False  # alleen ter vergelijking
+        refs.append(row)
+    return {
+        "markten": len(starts),
+        "oos_van": min(span) if span else None,
+        "oos_tot": max(span) if span else None,
+        "rijen": rows,
+        "referentie": refs,
     }

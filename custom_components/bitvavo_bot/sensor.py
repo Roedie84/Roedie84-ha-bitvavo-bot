@@ -46,6 +46,7 @@ class DataSensor(_Base):
     def extra_state_attributes(self) -> dict:
         return {
             "voortgang": self._m.progress,
+            "kwartierdata": self._m.fine_progress or None,
             "fout": self._m.error,
             "candles": self._m.total_candles,
             "markten": self._m.markets,

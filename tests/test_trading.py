@@ -28,7 +28,15 @@ def fake_bitvavo(now):
     async def top(self, count):
         return list(series)[:count]
 
-    async def candles(self, market, since, until):
+    async def candles(self, market, since, until, interval="1h"):
+        if interval == "15m":  # elk uur in vier kwartieren met dezelfde koersen
+            q = CANDLE_MS // 4
+            return [
+                [r[0] + k * q, r[1], r[2], r[3], r[4], r[5] / 4]
+                for r in series[market]
+                for k in range(4)
+                if since <= r[0] + k * q < until
+            ]
         return [r for r in series[market] if since <= r[0] < until]
 
     async def prices(self):
@@ -147,7 +155,7 @@ async def test_state_survives_restart_and_screen_api(hass: HomeAssistant, tmp_pa
         assert [m["market"] for m in o["markets"]] == list(NAMES)
         assert all(m["price"] and m["change"] is not None for m in o["markets"])
         assert o["book"]["gerealiseerd"] == 3.21 and o["limits"]["max_total"] == 500
-        assert len(o["lab"]["resultaten"]) == 27 and o["plan"]["strategie"] == plan["strategie"]
+        assert len(o["lab"]["resultaten"]) == 33 and o["plan"]["strategie"] == plan["strategie"]
         await ws.send_json({"id": 2, "type": "bitvavo_bot/chart", "market": "BTC-EUR", "timeframe": plan["tijdschaal"]})
         c = (await ws.receive_json())["result"]
         assert 100 < len(c["bars"]) <= 600 and len(c["bars"][0]) == 6
@@ -191,7 +199,9 @@ async def test_upgrade_backfills_history_reruns_lab_and_keeps_old_verdict(hass: 
         for market in NAMES:
             cov = m.coverage[market]
             assert cov["candles"] >= 24 * 420 - 1  # oudere historie én de laatste uren bijgehaald
-        assert m.report["preregistratie"] == "v5" and len(m.report["resultaten"]) == 27
+        assert m.report["preregistratie"] == "v6" and len(m.report["resultaten"]) == 31  # 27 + 4 kwartier
+        assert len(m.report["kwartier"]["referentie"]) == 2 and m.fine_progress == ""
+        assert (tmp_path / "bitvavo_bot" / "candles" / "BTC-EUR_15m.json.gz").exists()
         old = json.loads((tmp_path / "bitvavo_bot" / "lab_report_v1.json").read_text())
         assert old["beste"] == "grid 1h"
         meta = json.loads((tmp_path / "bitvavo_bot" / "meta.json").read_text())

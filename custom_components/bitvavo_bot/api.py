@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 import aiohttp
 
-from .const import API_BASE, CANDLE_INTERVAL, CANDLE_LIMIT, CANDLE_MS, EXCLUDED_BASES
+from .const import API_BASE, CANDLE_INTERVAL, CANDLE_LIMIT, EXCLUDED_BASES, INTERVAL_MS
 
 
 class BitvavoError(Exception):
@@ -71,18 +71,21 @@ class BitvavoPublicClient:
         markets, tickers = await asyncio.gather(self._get("/markets"), self._get("/ticker/24h"))
         return select_markets(markets, tickers, count)
 
-    async def candles(self, market: str, since_ms: int, until_ms: int) -> list[list[float]]:
-        """Afgesloten uurcandles in [since_ms, until_ms), oplopend."""
-        since_ms -= since_ms % CANDLE_MS
-        end = until_ms - until_ms % CANDLE_MS
+    async def candles(
+        self, market: str, since_ms: int, until_ms: int, interval: str = CANDLE_INTERVAL
+    ) -> list[list[float]]:
+        """Afgesloten candles (standaard uur) in [since_ms, until_ms), oplopend."""
+        size = INTERVAL_MS[interval]
+        since_ms -= since_ms % size
+        end = until_ms - until_ms % size
         rows: dict[int, list[float]] = {}
         while end > since_ms:
             batch = await self._get(
                 f"/{market}/candles",
-                {"interval": CANDLE_INTERVAL, "limit": CANDLE_LIMIT, "start": since_ms, "end": end},
+                {"interval": interval, "limit": CANDLE_LIMIT, "start": since_ms, "end": end},
             )
             parsed = parse_candles(batch)
-            fresh = [r for r in parsed if since_ms <= r[0] < until_ms - until_ms % CANDLE_MS]
+            fresh = [r for r in parsed if since_ms <= r[0] < until_ms - until_ms % size]
             if not fresh:
                 break
             for r in fresh:

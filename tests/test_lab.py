@@ -87,9 +87,9 @@ def test_random_walk_finds_no_edge():
     """Op ruis zonder drift mag niets door de toets komen."""
     data = {f"M{i}-EUR": make_bars(24 * 500, seed=100 + i, vol=0.012) for i in range(4)}
     rep = run_lab(data)
-    assert rep["hypotheses"] == 27
-    assert rep["alpha_gecorrigeerd"] == pytest.approx(0.05 / 27, abs=1e-5)
-    assert len(rep["resultaten"]) == 27 and rep["preregistratie"] == "v5"
+    assert rep["hypotheses"] == 31
+    assert rep["alpha_gecorrigeerd"] == pytest.approx(0.05 / 31, abs=1e-5)
+    assert len(rep["resultaten"]) == 27 and rep["preregistratie"] == "v6"
     assert rep["oordeel"] == "geen edge" and rep["kandidaten"] == []
 
 
@@ -220,3 +220,58 @@ def test_short_hypotheses_earn_in_a_falling_market_and_alpha_corrects_for_it():
     assert shorts and any(r["netto_pct"] > 0 for r in shorts)
     assert all(r["alpha_pct"] < r["netto_pct"] for r in shorts)
     assert rep["oordeel"] == "geen edge"
+
+
+Q = 900_000  # kwartier
+
+
+def _fine(n, seed, vol=0.006):
+    """Kwartierbars: dezelfde generator, met tijdstappen van 15 minuten."""
+    base = make_bars(n, seed=seed, vol=vol)
+    t0 = base[0][0]
+    return [(t0 + i * Q, *b[1:]) for i, b in enumerate(base)]
+
+
+def test_hourly_ref_on_fine_never_looks_ahead():
+    from custom_components.bitvavo_bot.strategies import hourly_ref_on_fine
+
+    t0 = 1_700_000_000_000 // H * H
+    bars = [(t0 + i * Q, 1.0, 1.0, 1.0, float(i // 4), 1.0) for i in range(40)]  # uur k sluit op k
+    ref = hourly_ref_on_fine(bars, 3)
+    assert ref[:12] == [None] * 12  # pas na 3 gesloten uren
+    assert ref[12] == pytest.approx((0 + 1 + 2) / 3)  # begin uur 3: uren 0..2
+    assert ref[15] == ref[12]  # binnen het uur verandert het niveau niet
+    assert ref[16] == pytest.approx((1 + 2 + 3) / 3)
+
+
+def test_quarter_execution_rebuys_within_the_hour():
+    from custom_components.bitvavo_bot.strategies import Costs, hourly_ref_on_fine, simulate_grid
+
+    t0 = 1_700_000_000_000 // H * H
+    bars = [(t0 + i * Q, 100.0, 100.0, 100.0, 100.0, 1.0) for i in range(8)]  # 2 vlakke uren
+    k = len(bars)
+    bars += [
+        (t0 + k * Q, 100.0, 100.0, 97.9, 98.5, 1.0),  # koopt op 98
+        (t0 + (k + 1) * Q, 98.5, 100.2, 98.5, 100.0, 1.0),  # verkoopt op 99,96
+        (t0 + (k + 2) * Q, 100.0, 100.0, 97.9, 98.5, 1.0),  # zelfde uur: opnieuw kopen
+        (t0 + (k + 3) * Q, 98.5, 100.2, 98.5, 100.0, 1.0),  # en weer verkopen
+    ]
+    ref = hourly_ref_on_fine(bars, 2)
+    trades = simulate_grid(bars, 2, 0.02, 1, 800, Costs(), ref_series=ref)
+    assert len(trades) == 2 and all(t.net > 0 for t in trades)
+
+
+def test_fine_lab_on_noise_finds_nothing_and_shows_reference():
+    from custom_components.bitvavo_bot.lab import run_fine
+
+    fine = {f"M{i}-EUR": _fine(96 * 300, seed=300 + i) for i in range(3)}
+    hour = {m: resample(b, 4, base_ms=Q) for m, b in fine.items()}
+    rep = run_fine(lambda m: fine[m], hour, 0.05 / 31)
+    assert rep["markten"] == 3 and len(rep["rijen"]) == 4
+    assert {f"{r['strategie']} {r['tijdschaal']}" for r in rep["rijen"]} == {
+        "grid 15m", "grid_trail 15m", "grid_snel 1h", "grid_trail_snel 1h"
+    }
+    assert not any(r["geslaagd"] for r in rep["rijen"])
+    assert [r["strategie"] for r in rep["referentie"]] == ["grid_trail", "grid"]
+    assert all(r["referentie"] and not r["geslaagd"] for r in rep["referentie"])
+    assert sum(r["trades"] for r in rep["rijen"]) > 0

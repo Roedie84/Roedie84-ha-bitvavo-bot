@@ -237,3 +237,37 @@ positief), grid 1h (+1,374%, 2.505 trades, p < 0,0001, 94%) en grid_brake 1h
 Wijziging in de overstapregel (03-12-2026, na deze run): overstappen alleen als
 de nieuwe kandidaat minstens 0,2%-punt netto per trade beter is dan de huidige.
 Het verschil van 0,03%-punt dat deze wissel veroorzaakte is ruis.
+
+
+---
+
+# Preregistratie v6 – kwartieruitvoering, vastgelegd op 03-12-2026
+
+Vraag: levert sneller handelen meer op dan de grid op uurbars? Getoetst op
+kwartiercandles (15 minuten) van de laatste 2 jaar, per markt.
+
+| Strategie | Regel | Tijdschaal |
+|---|---|---|
+| grid | Grid zoals v1, volledig op kwartierbars (gemiddelde over 50 kwartieren, tijdstop 200 kwartieren) | 15m |
+| grid_trail | Grid met trailing take-profit zoals v5, volledig op kwartierbars | 15m |
+| grid_snel | Gridniveaus zoals nu (50-uursgemiddelde, 1× per uur bijgesteld), maar kopen/verkopen per kwartier: na een verkoop mag hetzelfde niveau het volgende kwartier opnieuw kopen (nu: het volgende uur). Tijdstop 200 uur = 800 kwartieren | 1h |
+| grid_trail_snel | Als grid_snel, met trailing take-profit; de top wordt per kwartier gevolgd | 1h |
+
+- Parametersets gelijk aan de grid (stap 2/3/5% × 3/5 niveaus). Kosten gelijk.
+- Het uurgemiddelde voor een kwartier gebruikt alleen uren die vóór dat kwartier
+  al gesloten waren (geen vooruitkijken).
+- Walk-forward 180/60 dagen, dezelfde 7 eisen.
+- Totaal 31 hypotheses: drempel p < 0,05 / 31 = 0,0016 (ook voor v1–v5).
+- Ter vergelijking draaien grid_trail 1h en grid 1h mee over exact dezelfde
+  2 jaar ("referentie"). Die tellen niet als hypothese.
+- Een geslaagde v6-variant is eerst onderzoek: de handelsmotor voert nog geen
+  kwartierorders uit, dus de bot stapt er niet zelf op over. Slaagt er een en
+  is hij duidelijk beter (≥ 0,2%-punt per trade dan de referentie), dan volgt
+  een voorstel om de uitvoering te bouwen.
+- Data: kwartiercandles worden alleen bij een Lab-run opgehaald (2 jaar,
+  ±70.000 per markt), los van de handel.
+
+## Controle van de toets zelf
+24 hypothesetoetsen op 6 universums zonder patroon (8 markten × 2 jaar
+kwartierbars; zijwaarts, stijgend, dalend): 0× een vals "kandidaat", bij
+130–530 trades per hypothese.

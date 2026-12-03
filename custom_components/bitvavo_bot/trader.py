@@ -610,8 +610,20 @@ class Trader:
         self.m.notify()
 
     async def async_set_limit(self, key: str, value: float) -> None:
-        setattr(self.limits, key, float(value))
-        await self.async_save()
+        lifted = []
+        async with self._lock:
+            setattr(self.limits, key, float(value))
+            if key == "max_day_loss":
+                for e in self.engines():
+                    if e.recheck_day_stop(self.prices, self.limits):
+                        lifted.append(e.name)
+            await self.async_save()
+        for name in lifted:
+            await self.async_notify(
+                f"Bitvavo Bot – dagstop opgeheven ({name})",
+                f"Het dagverlies valt binnen de nieuwe grens van € {self.limits.max_day_loss:.0f}. Er wordt weer gekocht.",
+                important=False,
+            )
         self.m.notify()
 
     async def async_emergency_stop(self) -> None:

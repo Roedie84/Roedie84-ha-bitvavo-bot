@@ -12,6 +12,7 @@ Lab en handelt daarna zelf: standaard **paper** (gesimuleerd op live koersen),
 | 0.4 | Preregistratie v2: 3 nieuwe strategieën (relatieve sterkte, trend met marktfilter, volatiliteitsuitbraak), 4 jaar historie, automatisch overstappen op een Lab-kandidaat |
 | 0.5 | Grafiek met muisfuncties: kruisdraad, uitlezing per candle, zoomen, slepen |
 | 0.6 | Directe koersstroom van Bitvavo: koersen per transactie, lopende candle in de grafiek, scherm ververst per seconde, paper-orders elke 5 s getoetst |
+| 0.9.2 | Dagstop wordt opgeheven als je de grens wijzigt en het dagverlies daarbinnen valt |
 | 0.9.1 | Dagstop haalt ook de kooporders weg die al in het boek staan (werden anders na de stop nog gevuld) |
 | 0.9 | Preregistratie v4: grid met trendfilter en grid met noodrem per markt; automatisch overstappen op de beste kandidaat na elke Lab-run |
 | 0.8.1 | Open orders tonen wanneer ze geplaatst en voor het laatst bijgesteld zijn |

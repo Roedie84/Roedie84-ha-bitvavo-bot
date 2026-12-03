@@ -157,6 +157,15 @@ class Engine:
             b["day_paused"] = True
             _LOGGER.warning("[%s] dagverlies-limiet bereikt: geen nieuwe aankopen vandaag", self.name)
 
+    def recheck_day_stop(self, prices: dict[str, float], limits: Limits) -> bool:
+        """Na het wijzigen van de grens: dagstop opheffen als het verlies van vandaag
+        binnen de nieuwe grens valt. Geeft True als hij is opgeheven."""
+        b = self.book
+        if b["day_paused"] and self.pnl(prices) - b["day_start_pnl"] > -abs(limits.max_day_loss):
+            b["day_paused"] = False
+            return True
+        return False
+
     async def enforce_day_stop(self) -> None:
         """Dagstop: ook de kooporders die al in het boek staan direct weghalen,
         anders worden ze na de stop alsnog gevuld. Verkooporders blijven staan."""

@@ -488,3 +488,16 @@ async def test_fast_tick_respects_day_stop_before_filling(hass: HomeAssistant, t
         await trader.async_fast_tick()
         assert book["day_paused"] is True
         assert book["orders"] == [] and [p["market"] for p in book["positions"]] == ["ETH-EUR"]
+
+
+async def test_number_entity_change_lifts_day_stop(hass: HomeAssistant, tmp_path):
+    now = int(time.time() * 1000) // CANDLE_MS * CANDLE_MS
+    with fake_bitvavo(now):
+        entry = await _setup(hass, tmp_path)
+        trader = entry.runtime_data.trader
+        book = trader.paper.book
+        book["day_paused"], book["day_start_pnl"] = True, book["realized"] + 60.0  # vandaag -60
+        await hass.services.async_call("number", "set_value", {"entity_id": "number.bitvavo_bot_max_dagverlies", "value": 50}, blocking=True)
+        assert book["day_paused"] is True
+        await hass.services.async_call("number", "set_value", {"entity_id": "number.bitvavo_bot_max_dagverlies", "value": 150}, blocking=True)
+        assert book["day_paused"] is False and trader.limits.max_day_loss == 150.0

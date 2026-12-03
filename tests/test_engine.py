@@ -219,3 +219,18 @@ async def test_day_stop_cancels_waiting_buy_orders_but_keeps_sells():
     prices["B-EUR"] = 90.0
     await e.poll()
     assert [p["market"] for p in e.book["positions"]] == ["A-EUR"]
+
+
+async def test_raising_the_limit_lifts_todays_day_stop():
+    e, prices = make({"A-EUR": 100.0})
+    lim = Limits(max_per_buy=25.0, max_total=500.0, max_day_loss=1.0)
+    await e.on_bar("A-EUR", flat(2), "ema_cross", {}, lim, True, target=[0, 0])
+    await e.on_bar("A-EUR", flat(3), "ema_cross", {}, lim, True, target=[0, 0, 1])
+    e.roll_day(1_000, prices, lim)
+    prices["A-EUR"] = 90.0  # ~ -2,6 euro vandaag
+    e.roll_day(2_000, prices, lim)
+    assert e.book["day_paused"]
+    assert e.recheck_day_stop(prices, Limits(25.0, 500.0, 2.0)) is False and e.book["day_paused"]
+    assert e.recheck_day_stop(prices, Limits(25.0, 500.0, 10.0)) is True and not e.book["day_paused"]
+    e.roll_day(3_000, prices, Limits(25.0, 500.0, 10.0))
+    assert not e.book["day_paused"]  # blijft eraf zolang het verlies binnen de grens blijft

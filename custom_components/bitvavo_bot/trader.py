@@ -624,6 +624,10 @@ class Trader:
         lifted = []
         async with self._lock:
             setattr(self.limits, key, float(value))
+            if key == "max_total":
+                # nieuw startbudget: herinvesteren telt vanaf hier
+                for e in self.engines():
+                    e.reset_growth()
             if key == "max_day_loss":
                 for e in self.engines():
                     if e.recheck_day_stop(self.prices, self.limits):
@@ -664,6 +668,10 @@ class Trader:
             "trading": self.trading,
             "lock": lock,
             "limits": self.limits.__dict__,
+            "budget": {
+                **{k: round(v, 2) for k, v in active.effective(self.limits).__dict__.items()},
+                "groei": round(active.growth(), 2),
+            },
             "balance_eur": self.balance_eur,
             "resume_error": self.resume_error,
             "fees": self.fees,

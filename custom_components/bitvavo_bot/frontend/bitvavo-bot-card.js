@@ -287,7 +287,8 @@ class BitvavoBotCard extends HTMLElement {
     if (!this._shell || !root.getElementById("root")) this.shell();
     const o = this.o, s = this.s, b = o.book, lock = o.lock, plan = o.plan, live = o.mode === "live";
     const sel = o.markets.find((m) => m.market === s.market) || {};
-    const used = Math.min(100, (100 * b.ingezet) / (o.limits.max_total || 1));
+    const bud = o.budget || o.limits;
+    const used = Math.min(100, (100 * b.ingezet) / (bud.max_total || 1));
     const dataPill = o.data.status === "gereed" ? `<span class="pill">Data gereed · ${o.markets.length} markten</span>` : `<span class="pill ${o.data.status === "fout" ? "bad" : "warn"}">Data ${esc(o.data.status)} ${esc(o.data.progress || "")}</span>`;
     const planPill = !plan ? `<span class="pill warn">Wacht op Lab</span>` : plan.bewezen ? `<span class="pill ok">Strategie door Lab</span>` : `<span class="pill warn">Strategie onbewezen</span>`;
     const livePill = this.streamOn ? `<span class="pill ok" title="Koersen komen direct van Bitvavo binnen"><i class="pulse"></i>Live koersen</span>` : `<span class="pill warn" title="De directe koersstroom is er niet; koersen worden per minuut opgehaald">Koersen per minuut</span>`;
@@ -325,8 +326,8 @@ class BitvavoBotCard extends HTMLElement {
   <div class="grow"></div><button class="stop" data-a="stop">Noodstop</button>`);
     this.put("r-ban", `${s.error ? `<div class="banner bad">${esc(s.error)} <button class="pill" data-a="dismiss">Sluiten</button></div>` : ""}${b.laatste_fout ? `<div class="banner bad">Laatste fout: ${esc(b.laatste_fout)}</div>` : ""}${o.resume_error ? `<div class="banner bad">Live kon na de herstart niet worden hervat: ${esc(o.resume_error)}</div>` : ""}${!plan ? `<div class="banner">Er wordt nog niet gehandeld: de koersdata wordt opgehaald en het Lab moet eerst draaien. Daarna kiest de bot zelf een strategie en start paper trading.</div>` : ""}`);
     this.put("r-kpi", `${kpi(live ? "Resultaat live" : "Resultaat paper", eur(b.resultaat, true), `gerealiseerd ${eur(b.gerealiseerd, true)}`, col(b.resultaat))}
-  ${kpi("Vandaag", eur(b.vandaag, true), `dagstop bij − ${eur(o.limits.max_day_loss)}`, col(b.vandaag))}
-  <div class="card kpi"><div class="l">Ingezet</div><div class="v">${eur(b.ingezet)}</div><div class="bar"><i style="width:${used}%"></i></div><div class="sub" style="margin-top:4px">van max ${eur(o.limits.max_total)}</div></div>
+  ${kpi("Vandaag", eur(b.vandaag, true), `dagstop bij − ${eur(bud.max_day_loss)}`, col(b.vandaag))}
+  <div class="card kpi"><div class="l">Ingezet</div><div class="v">${eur(b.ingezet)}</div><div class="bar"><i style="width:${used}%"></i></div><div class="sub" style="margin-top:4px">van max ${eur(bud.max_total)}${bud.groei ? ` <span style="color:${col(bud.groei)}">(${bud.groei > 0 ? "+" : "−"}${eur(Math.abs(bud.groei))} herinvesteerd)</span>` : ""} · ${eur(bud.max_per_buy)}/koop</div></div>
   ${kpi("Open posities", b.open_posities, `${b.open_orders} orders in het boek`)}
   ${kpi("Trades", b.trades, b.winst_pct_trades == null ? "nog geen afgesloten" : `${nf(b.winst_pct_trades, 0)}% winstgevend`)}
   ${live ? kpi("Saldo Bitvavo", eur(o.balance_eur), "vrij in euro") : kpi("Markt sinds start", o.markt_sinds_start_pct == null ? "–" : pct(o.markt_sinds_start_pct, 1), o.markt_sinds_start_pct != null && b.gem_in_markt ? `niets doen: ${eur((b.gem_in_markt * o.markt_sinds_start_pct) / 100, true)} op gem. ${eur(b.gem_in_markt)} in de markt` : "korf van alle markten, zonder handelen", col(o.markt_sinds_start_pct))}`);

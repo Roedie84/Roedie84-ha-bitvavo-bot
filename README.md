@@ -12,6 +12,7 @@ Lab en handelt daarna zelf: standaard **paper** (gesimuleerd op live koersen),
 | 0.4 | Preregistratie v2: 3 nieuwe strategieën (relatieve sterkte, trend met marktfilter, volatiliteitsuitbraak), 4 jaar historie, automatisch overstappen op een Lab-kandidaat |
 | 0.5 | Grafiek met muisfuncties: kruisdraad, uitlezing per candle, zoomen, slepen |
 | 0.6 | Directe koersstroom van Bitvavo: koersen per transactie, lopende candle in de grafiek, scherm ververst per seconde, paper-orders elke 5 s getoetst |
+| 0.12 | Winst herinvesteren: budget, bedrag per koop en dagverlies groeien mee met de gerealiseerde winst (en krimpen bij verlies) |
 | 0.11.1 | Strategie wisselt pas als de nieuwe kandidaat minstens 0,2%-punt per trade beter is |
 | 0.11 | Aantal markten instelbaar (3–25) via Configureren; bestaande markten blijven, nieuwe op omzet erbij, Lab opnieuw |
 | 0.10 | Preregistratie v5: grid met trailing take-profit |

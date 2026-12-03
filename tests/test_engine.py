@@ -259,3 +259,24 @@ async def test_live_trailing_take_profit_follows_and_sells():
     await e.poll()
     assert e.book["positions"] == [] and e.book["trades"][-1]["reden"] == "trailing"
     assert e.book["trades"][-1]["resultaat"] > 25 * 0.05
+
+
+def test_profit_is_reinvested_and_loss_shrinks_budget():
+    e = Engine({**new_book(), "realized": 151.49}, None)
+    lim = Limits(max_per_buy=10, max_total=100, max_day_loss=10)
+    assert e.effective(lim).max_total == pytest.approx(100)  # oude winst telt niet mee
+    e.book["realized"] += 10  # +10% winst
+    eff = e.effective(lim)
+    assert eff.max_total == pytest.approx(110)
+    assert eff.max_per_buy == pytest.approx(11)
+    assert eff.max_day_loss == pytest.approx(11)
+    e.book["realized"] -= 30  # netto -20
+    eff = e.effective(lim)
+    assert eff.max_total == pytest.approx(80)
+    assert eff.max_per_buy == pytest.approx(8)
+    e.book["realized"] -= 75  # budget onder de minimale order
+    eff = e.effective(lim)
+    assert eff.max_total == pytest.approx(5)
+    assert eff.max_per_buy == pytest.approx(5.5)  # dan kan er niets meer gekocht worden
+    e.reset_growth()
+    assert e.effective(lim).max_total == pytest.approx(100)

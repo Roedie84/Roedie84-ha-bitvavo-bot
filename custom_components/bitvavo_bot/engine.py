@@ -35,6 +35,9 @@ class Limits:
     max_day_loss: float = 25.0
 
 
+MIN_LOT = 5.5  # Bitvavo neemt geen orders onder € 5 aan
+
+
 class BrokerError(Exception):
     """Order kon niet worden uitgevoerd."""
 
@@ -79,6 +82,28 @@ class Engine:
         self.exit_cost = EXIT_COST  # taker + slippage; wordt bijgesteld op de echte kosten
 
     # ----------------------------------------------------------------- inzicht
+
+    def growth(self) -> float:
+        """Gerealiseerde winst/verlies sinds het startbudget is ingesteld."""
+        b = self.book
+        return b["realized"] - b.setdefault("base_realized", b["realized"])
+
+    def reset_growth(self) -> None:
+        self.book["base_realized"] = self.book["realized"]
+
+    def effective(self, limits: Limits) -> Limits:
+        """Winst herinvesteren: het budget groeit mee met de gerealiseerde winst en
+        krimpt bij verlies. Per koop en dagverlies schalen in dezelfde verhouding,
+        zodat het aantal loten en het risicopercentage gelijk blijven."""
+        if limits.max_total <= 0:
+            return limits
+        total = max(0.0, limits.max_total + self.growth())
+        f = total / limits.max_total
+        return Limits(
+            max_per_buy=max(MIN_LOT, limits.max_per_buy * f),
+            max_total=total,
+            max_day_loss=limits.max_day_loss * f,
+        )
 
     def invested(self) -> float:
         b = self.book
@@ -154,6 +179,7 @@ class Engine:
 
     def roll_day(self, now_ms: int, prices: dict[str, float], limits: Limits) -> None:
         """Nieuwe dag = nieuwe dagstand; bij te groot dagverlies geen nieuwe aankopen."""
+        limits = self.effective(limits)
         b = self.book
         today = _day(now_ms)
         pnl = self.pnl(prices)
@@ -166,6 +192,7 @@ class Engine:
     def recheck_day_stop(self, prices: dict[str, float], limits: Limits) -> bool:
         """Na het wijzigen van de grens: dagstop opheffen als het verlies van vandaag
         binnen de nieuwe grens valt. Geeft True als hij is opgeheven."""
+        limits = self.effective(limits)
         b = self.book
         if b["day_paused"] and self.pnl(prices) - b["day_start_pnl"] > -abs(limits.max_day_loss):
             b["day_paused"] = False
@@ -292,6 +319,7 @@ class Engine:
         (de selectie vond niets dat werkte), wel bestaande posities afbouwen."""
         if not bars:
             return
+        limits = self.effective(limits)
         b = self.book
         last_seen = b["last_bar"].get(market)
         bar_ts = bars[-1][0]
@@ -402,6 +430,7 @@ class Engine:
     async def on_grid_bars(self, items, limits: Limits, allow_buy: bool) -> None:
         """Grid voor alle markten tegelijk: eerst overal niveau 1, dan niveau 2, enz.
         Zo bezet niet één markt het hele maximum. items: (markt, bars, kwargs)."""
+        limits = self.effective(limits)
         b = self.book
         todo = []
         for market, bars, kwargs in items:

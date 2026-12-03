@@ -335,6 +335,28 @@ class Trader:
         if changed:
             self.m.notify()
 
+    async def async_trail_tick(self) -> None:
+        """Elke seconde: trailing take-profit bewaken op de live koersstroom (paper én live).
+        Vraagt Bitvavo niets; alleen een verkoop is een echte order."""
+        if not self.stream.fresh or self._lock.locked():
+            return
+        todo = [e for e in self.engines() if any(p.get("trail") for p in e.book["positions"])]
+        if not todo:
+            return
+        async with self._lock:
+            before = self._signature()
+            for e in todo:
+                try:
+                    await e.check_trailing()
+                except BrokerError as err:
+                    e._error(f"trailing: {err}")
+            changed = self._signature() != before
+            if changed:
+                await self._check_events()
+                await self._save_if_changed()
+        if changed:
+            self.m.notify()
+
     # --------------------------------------------------- houdbaarheid & kosten
 
     def _plan_key(self) -> str | None:

@@ -62,13 +62,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(async_track_time_change(hass, _summary, hour=18, minute=0, second=0))
 
-    # directe koersstroom: per seconde naar het scherm, elke 5 s paper-orders toetsen
+    # directe koersstroom: per seconde naar het scherm en trailing bewaken, elke 5 s paper-orders toetsen
     entry.async_create_background_task(hass, manager.trader.stream.run(), f"{DOMAIN}_stream")
 
     async def _fast(_now) -> None:
         await manager.trader.async_fast_tick()
 
-    def _push(_now) -> None:
+    async def _push(_now) -> None:
+        await manager.trader.async_trail_tick()
         manager.trader.push_live()
 
     entry.async_on_unload(async_track_time_interval(hass, _fast, timedelta(seconds=5)))

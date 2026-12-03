@@ -500,6 +500,31 @@ async def test_fast_tick_respects_day_stop_before_filling(hass: HomeAssistant, t
         assert book["orders"] == [] and [p["market"] for p in book["positions"]] == ["ETH-EUR"]
 
 
+async def test_trailing_is_watched_every_second(hass: HomeAssistant, tmp_path):
+    now = int(time.time() * 1000) // CANDLE_MS * CANDLE_MS
+    with fake_bitvavo(now):
+        entry = await _setup(hass, tmp_path)
+        trader = entry.runtime_data.trader
+        book = trader.paper.book
+        book["orders"], book["positions"] = [], [
+            {"id": "t", "market": "ETH-EUR", "amount": 0.01, "cost": 10.0, "entry_px": 1000.0, "entry_ts": 1,
+             "entry_bar": 0, "level": 1, "trail": {"target": 1050.0, "step": 0.05, "peak": None, "stop": None}}
+        ]
+        trader.stream.connected, trader.stream.last_msg = True, time.time()
+        trader.prices["ETH-EUR"] = 1100.0
+        await trader.async_trail_tick()
+        assert book["positions"][0]["trail"]["peak"] == 1100.0  # doel geraakt: top wordt gevolgd
+        trader.prices["ETH-EUR"] = 1200.0
+        await trader.async_trail_tick()
+        assert book["positions"][0]["trail"]["stop"] == pytest.approx(1170.0)  # stop = top − halve stap
+        trader.prices["ETH-EUR"] = 1169.0
+        await trader.async_trail_tick()
+        assert book["positions"] == [] and book["trades"][-1]["reden"] == "trailing"
+        # zonder verse koersstroom niets doen
+        trader.stream.last_msg = 0
+        await trader.async_trail_tick()
+
+
 async def test_number_entity_change_lifts_day_stop(hass: HomeAssistant, tmp_path):
     now = int(time.time() * 1000) // CANDLE_MS * CANDLE_MS
     with fake_bitvavo(now):

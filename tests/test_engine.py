@@ -202,3 +202,20 @@ async def test_orders_remember_when_they_were_placed(monkeypatch):
     await e.on_bar("A-EUR", flat(6), "grid", GRID, LIM, True)
     (buy2,) = [o for o in e.book["orders"] if o["side"] == "buy"]
     assert buy2["level"] == 2 and buy2["sinds"] == 1_000_000  # niveau 2 staat al sinds het begin
+
+
+async def test_day_stop_cancels_waiting_buy_orders_but_keeps_sells():
+    e, prices = make({"A-EUR": 97.0, "B-EUR": 100.0})
+    lim = Limits(max_per_buy=25.0, max_total=500.0, max_day_loss=1.0)
+    await e.on_grid_bars([("A-EUR", flat(4), GRID), ("B-EUR", flat(4), GRID)], lim, True)
+    assert {o["side"] for o in e.book["orders"]} == {"buy", "sell"}
+    e.roll_day(1_000, prices, lim)
+    prices["A-EUR"] = 90.0  # positie zakt: dagverlies boven de grens
+    e.roll_day(2_000, prices, lim)
+    assert e.book["day_paused"]
+    await e.enforce_day_stop()
+    assert [o["side"] for o in e.book["orders"]] == ["sell"]
+    # een kooplimiet die anders nu geraakt zou worden, wordt niet meer gevuld
+    prices["B-EUR"] = 90.0
+    await e.poll()
+    assert [p["market"] for p in e.book["positions"]] == ["A-EUR"]

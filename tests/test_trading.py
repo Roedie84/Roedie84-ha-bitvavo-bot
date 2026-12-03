@@ -468,3 +468,23 @@ async def test_better_candidate_after_new_lab_run_takes_over(hass: HomeAssistant
         # 4. de nieuwe strategie draait: grid-familie handelt via de grid-motor
         await trader.async_on_data()
         assert set(trader.signals.values()) <= {"grid", "pauze", "geen"}
+
+
+async def test_fast_tick_respects_day_stop_before_filling(hass: HomeAssistant, tmp_path):
+    now = int(time.time() * 1000) // CANDLE_MS * CANDLE_MS
+    with fake_bitvavo(now):
+        entry = await _setup(hass, tmp_path)
+        trader = entry.runtime_data.trader
+        book = trader.paper.book
+        trader.limits.max_day_loss = 5.0
+        trader.prices["ETH-EUR"] = 1000.0
+        book["positions"] = [{"id": "p", "market": "ETH-EUR", "amount": 0.5, "cost": 500.0, "entry_px": 1000.0, "entry_ts": 1, "entry_bar": 0, "level": 1}]
+        book["orders"] = [{"id": "b", "market": "SOL-EUR", "side": "buy", "price": 100.0, "amount": 5.0, "level": 1, "bar": now, "step": 0.02}]
+        trader.paper.roll_day(int(time.time() * 1000), trader.prices, trader.limits)
+        trader.stream.connected, trader.stream.last_msg = True, time.time()
+        trader.prices["ETH-EUR"] = 900.0  # -10% op de open positie
+        trader.prices["SOL-EUR"] = 99.0  # kooplimiet zou nu geraakt worden
+        trader.stream.reset_extremes()
+        await trader.async_fast_tick()
+        assert book["day_paused"] is True
+        assert book["orders"] == [] and [p["market"] for p in book["positions"]] == ["ETH-EUR"]

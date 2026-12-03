@@ -157,6 +157,12 @@ class Engine:
             b["day_paused"] = True
             _LOGGER.warning("[%s] dagverlies-limiet bereikt: geen nieuwe aankopen vandaag", self.name)
 
+    async def enforce_day_stop(self) -> None:
+        """Dagstop: ook de kooporders die al in het boek staan direct weghalen,
+        anders worden ze na de stop alsnog gevuld. Verkooporders blijven staan."""
+        if self.book["day_paused"] and any(o["side"] == "buy" for o in self.book["orders"]):
+            await self._cancel_orders(side="buy")
+
     def _may_buy(self, limits: Limits, allow: bool) -> bool:
         return (
             allow

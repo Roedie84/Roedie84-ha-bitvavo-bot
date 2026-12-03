@@ -298,6 +298,7 @@ class Trader:
         async with self._lock:
             for e in self.engines():
                 e.roll_day(now, self.prices, self.limits)
+                await e.enforce_day_stop()
                 if e.book["orders"]:
                     await e.poll()
             self.stream.reset_extremes()
@@ -311,6 +312,9 @@ class Trader:
             return
         async with self._lock:
             before = self._signature()
+            # dagstop eerst: anders vult een kooporder in dezelfde tik nog na de stop
+            self.paper.roll_day(int(time.time() * 1000), self.prices, self.limits)
+            await self.paper.enforce_day_stop()
             await self.paper.poll()
             self.stream.reset_extremes()
             changed = self._signature() != before

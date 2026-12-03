@@ -11,6 +11,7 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_HISTORY_DAYS,
     CONF_MARKET_COUNT,
+    CONF_MARKETS,
     DEFAULT_HISTORY_DAYS,
     DEFAULT_MARKET_COUNT,
     DOMAIN,
@@ -44,15 +45,21 @@ class BitvavoBotConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class BitvavoBotOptionsFlow(OptionsFlow):
-    """Instellingen: waar meldingen heen gaan."""
+    """Instellingen: aantal markten en waar meldingen heen gaan."""
 
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
         current = self.config_entry.options
         services = sorted(f"notify.{name}" for name in self.hass.services.async_services().get("notify", {}))
+        count = len(self.config_entry.data.get(CONF_MARKETS) or []) or self.config_entry.data.get(
+            CONF_MARKET_COUNT, DEFAULT_MARKET_COUNT
+        )
         schema = vol.Schema(
             {
+                vol.Required(CONF_MARKET_COUNT, default=int(current.get(CONF_MARKET_COUNT, count))): vol.All(
+                    vol.Coerce(int), vol.Range(min=3, max=25)
+                ),
                 vol.Optional(
                     "notify_service", description={"suggested_value": current.get("notify_service", "")}
                 ): selector.SelectSelector(

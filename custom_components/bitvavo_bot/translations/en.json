@@ -18,10 +18,11 @@
     "step": {
       "init": {
         "title": "Bitvavo Bot",
-        "description": "Where notifications go. Leave empty for none.",
+        "description": "Markets are added by trading volume; markets with open positions are never removed.",
         "data": {
           "notify_service": "Notify service",
-          "daily_summary": "Daily summary at 18:00"
+          "daily_summary": "Daily summary at 18:00",
+          "market_count": "Number of EUR markets (adding loads 4 years of history and reruns the Lab)"
         }
       }
     }

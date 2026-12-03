@@ -18,10 +18,11 @@
     "step": {
       "init": {
         "title": "Bitvavo Bot",
-        "description": "Waar meldingen heen gaan. Leeg laten = geen meldingen op je telefoon.",
+        "description": "Markten worden toegevoegd op handelsomzet; markten met open posities worden nooit verwijderd. Meldingen: leeg laten = geen meldingen op je telefoon.",
         "data": {
           "notify_service": "Meldingsdienst (bv. notify.mobile_app_…)",
-          "daily_summary": "Dagoverzicht om 18:00"
+          "daily_summary": "Dagoverzicht om 18:00",
+          "market_count": "Aantal EUR-markten (uitbreiden haalt 4 jaar historie op en draait het Lab opnieuw)"
         }
       }
     }

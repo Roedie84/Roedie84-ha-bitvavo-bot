@@ -504,3 +504,52 @@ async def test_number_entity_change_lifts_day_stop(hass: HomeAssistant, tmp_path
         assert book["day_paused"] is True
         await hass.services.async_call("number", "set_value", {"entity_id": "number.bitvavo_bot_max_dagverlies", "value": 150}, blocking=True)
         assert book["day_paused"] is False and trader.limits.max_day_loss == 150.0
+
+
+async def test_more_markets_via_options(hass: HomeAssistant, tmp_path):
+    now = int(time.time() * 1000) // CANDLE_MS * CANDLE_MS
+    names = ("BTC-EUR", "ETH-EUR", "SOL-EUR", "ADA-EUR", "XRP-EUR")
+    n = 24 * 420
+    series = {
+        m: [list(b) for b in make_bars(n, seed=70 + s, vol=0.012, start=now - n * CANDLE_MS)]
+        for s, m in enumerate(names)
+    }
+
+    async def top(self, count):
+        return list(names)[:count]
+
+    async def ranked(self):
+        return ["XRP-EUR", "BTC-EUR", "ADA-EUR", "ETH-EUR", "SOL-EUR"]
+
+    async def candles(self, market, since, until):
+        return [r for r in series[market] if since <= r[0] < until]
+
+    async def prices(self):
+        return {m: rows[-1][4] for m, rows in series.items()}
+
+    base = "custom_components.bitvavo_bot.api.BitvavoPublicClient."
+    with patch(base + "top_eur_markets", top), patch(base + "ranked_eur_markets", ranked), patch(
+        base + "candles", candles
+    ), patch(base + "ticker_prices", prices):
+        entry = await _setup(hass, tmp_path)
+        m = entry.runtime_data
+        assert m.markets == ["BTC-EUR", "ETH-EUR", "SOL-EUR"]
+        first_run = m.report["gedraaid_op"]
+        m.trader.plan["selected_at"] = 123
+
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        schema_keys = [str(k) for k in flow["data_schema"].schema]
+        assert "market_count" in schema_keys
+        await hass.config_entries.options.async_configure(flow["flow_id"], {"market_count": 5, "daily_summary": True})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        # bestaande markten blijven op hun plek, de nieuwe komen erachter in omzetvolgorde
+        assert m.markets == ["BTC-EUR", "ETH-EUR", "SOL-EUR", "XRP-EUR", "ADA-EUR"]
+        assert entry.data["markets"] == m.markets
+        assert set(m.coverage) == set(m.markets)
+        assert m.report["gedraaid_op"] != first_run and m.report["markten"] == sorted(m.markets)
+        assert m.trader.plan["selected_at"] != 123 and set(m.trader.plan["params"]) == set(m.markets)
+
+        # verkleinen: markten met een open positie blijven
+        m.trader.paper.book["positions"] = [{"id": "x", "market": "ADA-EUR", "amount": 1.0, "cost": 1.0, "entry_px": 1.0, "entry_ts": 1, "entry_bar": 0, "level": 1}]
+        m.trader.paper.book["orders"] = []
+        assert m.resized_markets(["XRP-EUR"], 3) == ["BTC-EUR", "ETH-EUR", "SOL-EUR", "ADA-EUR"]

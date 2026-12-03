@@ -179,6 +179,47 @@ class BitvavoBotManager:
                 await self._refresh_coverage()
                 self._notify()
 
+    # ---------------------------------------------------------------- markten
+
+    def resized_markets(self, ranked: list[str], count: int) -> list[str]:
+        """Nieuwe marktenlijst: bestaande blijven (vaste volgorde), aangevuld op omzet.
+        Bij verkleinen vallen alleen markten af zonder open positie of order."""
+        current = list(self.markets)
+        if count >= len(current):
+            extra = [m for m in ranked if m not in current]
+            return current + extra[: count - len(current)]
+        busy = set()
+        for e in self.trader.engines():
+            busy |= {p["market"] for p in e.book["positions"]} | {o["market"] for o in e.book["orders"]}
+        keep = current[:count]
+        return keep + [m for m in current[count:] if m in busy]
+
+    async def async_set_market_count(self, count: int) -> None:
+        """Aantal markten wijzigen: lijst aanpassen, historie ophalen, Lab opnieuw, parameters opnieuw kiezen."""
+        if count == len(self.markets):
+            return
+        try:
+            ranked = await self.client.ranked_eur_markets()
+        except BitvavoError as err:
+            self.status, self.error = STATUS_ERROR, f"marktenlijst ophalen: {err}"
+            self._notify()
+            return
+        new = self.resized_markets(ranked, count)
+        if new == self.markets:
+            return
+        _LOGGER.info("Markten gewijzigd: %s -> %s", self.markets, new)
+        self.markets = new
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, CONF_MARKETS: new})
+        await self.async_update_data()
+        if self.status != STATUS_IDLE:
+            return
+        await self.async_run_lab()
+        # nieuwe set markten: parameters en houdbaarheid opnieuw bepalen
+        if self.trader.plan:
+            self.trader.plan["selected_at"] = 0
+        self.trader.health = None
+        await self.async_trade_cycle()
+
     # ---------------------------------------------------------------------- lab
 
     async def async_run_lab(self) -> None:

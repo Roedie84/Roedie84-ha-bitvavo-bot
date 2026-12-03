@@ -61,6 +61,11 @@ class BitvavoPublicClient:
     async def market_info(self) -> dict[str, dict]:
         return {m["market"]: m for m in await self._get("/markets") if "market" in m}
 
+    async def ranked_eur_markets(self) -> list[str]:
+        """Alle verhandelbare EUR-markten (zonder stablecoins), op 24u-omzet aflopend."""
+        markets, tickers = await asyncio.gather(self._get("/markets"), self._get("/ticker/24h"))
+        return select_markets(markets, tickers, 10_000)
+
     async def top_eur_markets(self, count: int) -> list[str]:
         """De meest verhandelde EUR-markten (24u-omzet), zonder stablecoins."""
         markets, tickers = await asyncio.gather(self._get("/markets"), self._get("/ticker/24h"))

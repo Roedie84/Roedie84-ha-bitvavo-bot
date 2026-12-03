@@ -13,6 +13,7 @@ def test_parse_candles_strings_and_garbage():
 
 
 def test_select_markets_ranks_and_filters():
+    assert select_markets([], [], 5) == []
     markets = [
         {"market": "BTC-EUR", "base": "BTC", "quote": "EUR", "status": "trading"},
         {"market": "ETH-EUR", "base": "ETH", "quote": "EUR", "status": "trading"},

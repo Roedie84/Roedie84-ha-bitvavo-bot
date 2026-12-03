@@ -16,7 +16,7 @@ from datetime import timedelta
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.event import async_track_time_change, async_track_time_interval
 
-from .const import DOMAIN, SERVICE_RUN_LAB, SERVICE_UPDATE_DATA, VERSION
+from .const import CONF_MARKET_COUNT, DOMAIN, SERVICE_RUN_LAB, SERVICE_UPDATE_DATA, VERSION
 from .manager import BitvavoBotManager
 from .websocket import async_register_websocket
 
@@ -89,6 +89,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def _svc_pick(_call: ServiceCall) -> None:
         await manager.trader.async_pick_strategy()
+
+    async def _options_changed(hass_: HomeAssistant, changed: ConfigEntry) -> None:
+        count = changed.options.get(CONF_MARKET_COUNT)
+        if count and int(count) != len(manager.markets):
+            changed.async_create_background_task(
+                hass_, manager.async_set_market_count(int(count)), f"{DOMAIN}_markets"
+            )
+
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
 
     hass.services.async_register(DOMAIN, SERVICE_UPDATE_DATA, _svc_update)
     hass.services.async_register(DOMAIN, SERVICE_RUN_LAB, _svc_lab)

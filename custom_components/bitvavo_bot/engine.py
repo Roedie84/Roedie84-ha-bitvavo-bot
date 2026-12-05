@@ -87,6 +87,7 @@ class Engine:
         self.name = name
         self.exit_cost = EXIT_COST  # taker + slippage; wordt bijgesteld op de echte kosten
         self._cash: float | None = None  # vrij euro-saldo (alleen live); None = geen grens
+        self.account_cap: float | None = None  # live: wat de bot werkelijk kan inzetten (ingezet + vrije euro's)
         self._cash_out = False  # Bitvavo meldde te weinig saldo: deze cyclus niet meer kopen
 
     async def _load_cash(self) -> None:
@@ -147,6 +148,8 @@ class Engine:
         if limits.max_total <= 0:
             return limits
         total = max(0.0, limits.max_total + self.growth())
+        if self.account_cap is not None:
+            total = min(total, max(0.0, self.account_cap))  # budget = echt saldo, max totaal is het plafond
         f = total / limits.max_total
         return Limits(
             max_per_buy=max(MIN_LOT, limits.max_per_buy * f),
@@ -335,6 +338,46 @@ class Engine:
             }
         )
         del b["trades"][:-MAX_TRADES_KEPT]
+
+    def write_down(self, market: str, missing: float, price: float | None, reason: str) -> float:
+        """Buiten de bot om verkocht: 'missing' munten uit de posities van deze markt halen
+        (nieuwste eerst) en boeken tegen de huidige koers, de beste schatting van de opbrengst.
+        Geeft het geboekte resultaat terug."""
+        b = self.book
+        result = 0.0
+        for pos in sorted((p for p in b["positions"] if p["market"] == market), key=lambda p: -p["entry_ts"]):
+            if missing <= 0:
+                break
+            part = min(missing, pos["amount"])
+            share = part / pos["amount"] if pos["amount"] else 1.0
+            cost = pos["cost"] * share
+            proceeds = part * (price if price else pos["entry_px"])
+            res = proceeds - cost
+            result += res
+            missing -= part
+            b["realized"] += res
+            b["trade_count"] += 1
+            if res > 0:
+                b["win_count"] += 1
+            b["trades"].append(
+                {
+                    "markt": market,
+                    "in": pos["entry_ts"],
+                    "uit": int(time.time() * 1000),
+                    "inzet": round(cost, 2),
+                    "resultaat": round(res, 2),
+                    "pct": round(100 * res / cost, 2) if cost else 0.0,
+                    "reden": reason,
+                }
+            )
+            if share >= 0.999:
+                b["positions"] = [p for p in b["positions"] if p["id"] != pos["id"]]
+                b["orders"] = [o for o in b["orders"] if o.get("pos_id") != pos["id"]]
+            else:
+                pos["amount"] -= part
+                pos["cost"] -= cost
+        del b["trades"][:-MAX_TRADES_KEPT]
+        return result
 
     async def _sell_market(self, pos: dict, reason: str) -> None:
         try:

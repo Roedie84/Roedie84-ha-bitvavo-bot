@@ -68,6 +68,8 @@ class Trader:
         self.signals: dict[str, str] = {}
         self.changes: dict[str, float] = {}
         self.balance_eur: float | None = None
+        self.account: dict | None = None  # live: het echte Bitvavo-saldo, elke minuut ververst
+        self._mismatch: dict[str, int] = {}  # markt -> aantal controles op rij met te weinig munten
         self._sig = ""
 
     # ------------------------------------------------------------------ opslag
@@ -225,7 +227,7 @@ class Trader:
         plan = self.plan
         if not plan:
             return
-        for job in (self._refresh_health, self._refresh_fees):
+        for job in (self._refresh_health, self._refresh_fees, self._refresh_account):
             try:  # bijzaak: mag de handelscyclus nooit tegenhouden
                 await job()
             except Exception:  # noqa: BLE001
@@ -281,11 +283,6 @@ class Trader:
             items = [(m, bars, kwargs) for m, (bars, kwargs, _t, _c) in prepared.items()]
             for e in self.engines():
                 await e.on_grid_bars(items, self.limits, self.trading)
-        if self.live and self.live_engine:
-            try:
-                await self._reconcile_live()
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Saldo-afstemming mislukt")
         now = int(time.time() * 1000)
         for e in self.engines():
             e.record_equity(now, self.prices)
@@ -311,6 +308,10 @@ class Trader:
             await self.async_poll_prices()  # terugval: de koersstroom ligt eruit
         now = int(time.time() * 1000)
         async with self._lock:
+            try:
+                await self._refresh_account()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Saldo ophalen mislukt")
             for e in self.engines():
                 e.roll_day(now, self.prices, self.limits)
                 await e.enforce_day_stop()
@@ -419,37 +420,80 @@ class Trader:
 
     # ------------------------------------------------------- saldo-afstemming
 
-    async def _reconcile_live(self) -> None:
-        """Klopt het boek nog met wat er echt op Bitvavo staat?"""
+    async def _refresh_account(self) -> None:
+        """Live: het echte saldo ophalen, het budget eraan koppelen en handmatige
+        verkopen in het boek verwerken."""
         engine = self.live_engine
-        if not engine.book["positions"]:
+        if not (self.live and engine):
+            self.account = None
             return
         try:
-            holdings = await engine.broker.holdings()
+            rows = await engine.broker.balance_rows()
         except BrokerError as err:
             engine.book["last_error"] = f"saldo ophalen: {err}"
             return
+        eur_free = eur_order = coins = 0.0
+        holdings: dict[str, float] = {}
+        unpriced = []
+        for r in rows:
+            amount = r["available"] + r["inOrder"]
+            if r["symbol"] == "EUR":
+                eur_free, eur_order = r["available"], r["inOrder"]
+                continue
+            holdings[r["symbol"]] = amount
+            if amount <= 0:
+                continue
+            px = self.prices.get(f"{r['symbol']}-EUR")
+            if px:
+                coins += amount * px
+            else:
+                unpriced.append(r["symbol"])
+        self._reconcile_live(holdings)
+        bot = engine.invested()
+        engine.account_cap = bot + eur_free  # wat de bot werkelijk kan inzetten
+        self.balance_eur = eur_free
+        self.account = {
+            "totaal": round(eur_free + eur_order + coins, 2),
+            "vrij": round(eur_free, 2),
+            "in_orders": round(eur_order, 2),
+            "munten": round(coins, 2),
+            "bot": round(bot, 2),
+            "zonder_koers": unpriced,
+            "ts": int(time.time() * 1000),
+        }
+
+    def _reconcile_live(self, holdings: dict[str, float]) -> None:
+        """Klopt het boek nog met wat er echt op Bitvavo staat? Pas als het twee
+        controles op rij (twee minuten) niet klopt wordt het boek bijgewerkt: zo telt
+        een net gevulde order die Bitvavo nog verwerkt niet als handmatige verkoop.
+        Extra munten (zelf gekocht) laat de bot met rust."""
+        engine = self.live_engine
         per_market: dict[str, float] = {}
         for p in engine.book["positions"]:
             per_market[p["market"]] = per_market.get(p["market"], 0.0) + p["amount"]
+        for market in list(self._mismatch):
+            if market not in per_market:
+                del self._mismatch[market]
         for market, expected in per_market.items():
             have = holdings.get(market.split("-")[0], 0.0)
-            if have < expected * 0.02:
-                for p in [x for x in engine.book["positions"] if x["market"] == market]:
-                    engine.drop_position(p, "buiten de bot om verkocht")
-                await self.async_notify(
-                    "Bitvavo Bot – positie verdwenen",
-                    f"{market} staat niet meer op je Bitvavo-account. De positie is uit het boek gehaald; "
-                    "de inzet is als verlies geboekt omdat de opbrengst onbekend is.",
-                    key=f"gone-{market}",
+            if have >= expected * 0.98:
+                self._mismatch.pop(market, None)
+                continue
+            self._mismatch[market] = self._mismatch.get(market, 0) + 1
+            if self._mismatch[market] < 2:
+                continue
+            del self._mismatch[market]
+            missing = expected - have
+            price = self.prices.get(market)
+            res = engine.write_down(market, missing, price, "zelf verkocht (geschat op koers)")
+            self.hass.async_create_task(
+                self.async_notify(
+                    "Bitvavo Bot – handmatige verkoop verwerkt",
+                    f"{market}: {missing:.6g} minder op je account dan de bot verwacht. "
+                    f"Uit het boek gehaald tegen de huidige koers (€ {price or 0:.6g}): resultaat € {res:+.2f} (geschat).",
+                    key=f"manual-{market}",
                 )
-            elif have < expected * 0.98:
-                await self.async_notify(
-                    "Bitvavo Bot – saldo wijkt af",
-                    f"{market}: de bot rekent op {expected:.6g}, op Bitvavo staat {have:.6g}. "
-                    "Verkopen gebeuren met wat er werkelijk staat.",
-                    key=f"diff-{market}",
-                )
+            )
 
     # ---------------------------------------------------------------- meldingen
 
@@ -700,6 +744,7 @@ class Trader:
                 "groei": round(active.growth(), 2),
             },
             "balance_eur": self.balance_eur,
+            "account": self.account if self.live else None,
             "resume_error": self.resume_error,
             "fees": self.fees,
             "markt_sinds_start_pct": self._basket_pct(),

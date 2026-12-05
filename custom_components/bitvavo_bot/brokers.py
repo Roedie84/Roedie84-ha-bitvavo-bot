@@ -140,6 +140,17 @@ class LiveBroker:
             raise BrokerError(str(err)) from err
         return float(rows[0]["available"]) if rows else 0.0
 
+    async def balance_rows(self) -> list[dict]:
+        """Het volledige saldo: per munt vrij en in orders."""
+        try:
+            rows = await self._c.request("GET", "/balance")
+        except BitvavoError as err:
+            raise BrokerError(str(err)) from err
+        return [
+            {"symbol": r["symbol"], "available": float(r.get("available") or 0), "inOrder": float(r.get("inOrder") or 0)}
+            for r in rows
+        ]
+
     async def holdings(self) -> dict[str, float]:
         """Wat er echt op het account staat (vrij + in orders), per munt."""
         try:

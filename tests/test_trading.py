@@ -417,17 +417,34 @@ async def test_health_fees_notifications_reconcile_and_export(hass: HomeAssistan
             book = trader.live_engine.book
             mk = lambda m, amount: {"id": m, "market": m, "amount": amount, "cost": 25.0, "entry_px": 1.0, "entry_ts": 1, "entry_bar": 0, "level": None}
             book["positions"] = [mk("BTC-EUR", 1.0), mk("ETH-EUR", 2.0), mk("SOL-EUR", 4.0)]
-            ex.coins = {"BTC": 1.0, "ETH": 1.5}  # ETH deels weg, SOL helemaal weg
-            await trader._reconcile_live()
+            ex.coins = {"BTC": 1.0, "ETH": 1.5, "XRP": 50.0}  # ETH deels weg, SOL helemaal weg, XRP zelf gekocht
+            trader.prices.update({"BTC-EUR": 30.0, "ETH-EUR": 10.0, "SOL-EUR": 5.0})
+            ex.eur = 40.0
+            await trader._refresh_account()  # eerste keer: nog niets doen (kan een order zijn die Bitvavo verwerkt)
+            assert len(book["positions"]) == 3 and book["realized"] == 0
+            acc = trader.account
+            assert acc["vrij"] == 40.0 and acc["munten"] == pytest.approx(30 + 15) and acc["zonder_koers"] == ["XRP"]
+            assert acc["totaal"] == pytest.approx(85.0) and acc["bot"] == 75.0
+            assert trader.live_engine.account_cap == pytest.approx(115.0)  # bot 75 + vrij 40
+            await trader._refresh_account()  # tweede keer op rij: boek bijwerken
             await hass.async_block_till_done()
-            assert [p["market"] for p in book["positions"]] == ["BTC-EUR", "ETH-EUR"]
-            assert book["trades"][-1]["reden"] == "buiten de bot om verkocht" and book["realized"] == -25.0
-            titles = [t for t, _ in sent[-2:]]
-            assert set(titles) == {"Bitvavo Bot – saldo wijkt af", "Bitvavo Bot – positie verdwenen"}
+            pos = {p["market"]: p for p in book["positions"]}
+            assert set(pos) == {"BTC-EUR", "ETH-EUR"}
+            assert pos["ETH-EUR"]["amount"] == pytest.approx(1.5) and pos["ETH-EUR"]["cost"] == pytest.approx(18.75)
+            # SOL 4 × € 5 = 20 op 25 inzet; ETH 0,5 × € 10 = 5 op 6,25 inzet
+            assert book["realized"] == pytest.approx(-5.0 - 1.25)
+            assert {t["reden"] for t in book["trades"][-2:]} == {"zelf verkocht (geschat op koers)"}
+            assert sum(1 for t, _ in sent if t == "Bitvavo Bot – handmatige verkoop verwerkt") == 2
             n = len(sent)
-            await trader._reconcile_live()  # dezelfde afwijking niet elk uur opnieuw melden
+            await trader._refresh_account()  # klopt nu: niets meer doen
             await hass.async_block_till_done()
-            assert len(sent) == n
+            assert len(sent) == n and len(book["positions"]) == 2
+            # budget = echt saldo: max totaal is het plafond
+            ex.eur = 10.0
+            await trader._refresh_account()
+            eff = trader.live_engine.effective(trader.limits)
+            assert eff.max_total == pytest.approx(min(trader.limits.max_total + trader.live_engine.growth(), 43.75 + 10.0))
+            assert trader.overview()["account"]["vrij"] == 10.0
             book["positions"] = []
 
         # vergelijking met de markt en export

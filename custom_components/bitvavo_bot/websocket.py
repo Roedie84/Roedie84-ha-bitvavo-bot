@@ -7,7 +7,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DOMAIN, VERSION
+from .const import DOMAIN, SHORT_CHART, VERSION
 
 
 def _manager(hass: HomeAssistant):
@@ -57,7 +57,7 @@ def ws_overview(hass, connection, msg) -> None:
     {
         vol.Required("type"): f"{DOMAIN}/chart",
         vol.Required("market"): str,
-        vol.Optional("timeframe", default="1h"): vol.In(["1h", "4h", "1d"]),
+        vol.Optional("timeframe", default="1h"): vol.In(["5m", "15m", "1h", "4h", "1d"]),
     }
 )
 @websocket_api.async_response
@@ -66,7 +66,10 @@ async def ws_chart(hass, connection, msg) -> None:
     if m is None or msg["market"] not in m.markets:
         connection.send_error(msg["id"], "not_found", "Onbekende markt")
         return
-    data = await hass.async_add_executor_job(m.trader.chart, msg["market"], msg["timeframe"])
+    if msg["timeframe"] in SHORT_CHART:
+        data = await m.trader.async_short_chart(msg["market"], msg["timeframe"])
+    else:
+        data = await hass.async_add_executor_job(m.trader.chart, msg["market"], msg["timeframe"])
     connection.send_result(msg["id"], data)
 
 

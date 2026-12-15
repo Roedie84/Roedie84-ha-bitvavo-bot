@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .const import INTERVAL_MS
 from .api import BitvavoError, BitvavoPrivateClient
 from .brokers import LiveBroker, PaperBroker
 from .engine import BrokerError, Engine, Limits, new_book
@@ -69,7 +70,8 @@ class Trader:
         self.changes: dict[str, float] = {}
         self.balance_eur: float | None = None
         self.account: dict | None = None  # live: het echte Bitvavo-saldo, elke minuut ververst
-        self._mismatch: dict[str, int] = {}  # markt -> aantal controles op rij met te weinig munten
+        self._mismatch: dict[str, int] = {}
+        self._chart_cache: dict[tuple[str, str], tuple[int, dict]] = {}  # markt -> aantal controles op rij met te weinig munten
         self._sig = ""
 
     # ------------------------------------------------------------------ opslag
@@ -805,6 +807,34 @@ class Trader:
         if not q or q.get("bid", 0) <= 0 or time.time() - q.get("t", 0) > 120:
             return None
         return round(100 * (q["ask"] / q["bid"] - 1), 3)
+
+    async def async_short_chart(self, market: str, timeframe: str, count: int = 600) -> dict:
+        """5m/15m-grafiek: niet opgeslagen, rechtstreeks bij Bitvavo (publiek, 1 aanvraag),
+        30 seconden bewaard zodat heen en weer klikken niets extra kost."""
+        size = INTERVAL_MS[timeframe]
+        key = (market, timeframe)
+        now = int(time.time() * 1000)
+        hit = self._chart_cache.get(key)
+        if hit and now - hit[0] < 30_000 and hit[1]["last_hour"] // size == now // size - 1:
+            return hit[1]
+        try:
+            bars = await self.m.client.candles(market, now - count * size, now, timeframe)
+        except BitvavoError as err:
+            raise HomeAssistantError(f"Candles {market} {timeframe} ophalen mislukt: {err}") from err
+        book = self.active.book
+        marks = [{"t": t["in"], "side": "buy"} for t in book["trades"] if t["markt"] == market]
+        marks += [{"t": t["uit"], "side": "sell"} for t in book["trades"] if t["markt"] == market]
+        marks += [{"t": p["entry_ts"], "side": "buy"} for p in book["positions"] if p["market"] == market]
+        data = {
+            "bars": [list(b) for b in bars[-count:]],
+            "lines": [],
+            "marks": marks,
+            "last_hour": int(bars[-1][0]) if bars else 0,  # laatste afgesloten candle
+            "tf_ms": size,
+            "kort": True,  # lopende candle bouwt het scherm zelf uit de koersstroom
+        }
+        self._chart_cache[key] = (now, data)
+        return data
 
     def chart(self, market: str, timeframe: str, count: int = 600) -> dict:
         """Candles, hulplijnen en koop/verkoopmomenten voor de grafiek (in executor)."""

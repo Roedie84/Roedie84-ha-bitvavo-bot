@@ -29,12 +29,13 @@ def fake_bitvavo(now):
         return list(series)[:count]
 
     async def candles(self, market, since, until, interval="1h"):
-        if interval == "15m":  # elk uur in vier kwartieren met dezelfde koersen
-            q = CANDLE_MS // 4
+        if interval in ("15m", "5m"):  # elk uur in stukjes met dezelfde koersen
+            parts = 4 if interval == "15m" else 12
+            q = CANDLE_MS // parts
             return [
-                [r[0] + k * q, r[1], r[2], r[3], r[4], r[5] / 4]
+                [r[0] + k * q, r[1], r[2], r[3], r[4], r[5] / parts]
                 for r in series[market]
-                for k in range(4)
+                for k in range(parts)
                 if since <= r[0] + k * q < until
             ]
         return [r for r in series[market] if since <= r[0] < until]
@@ -453,8 +454,21 @@ async def test_health_fees_notifications_reconcile_and_export(hass: HomeAssistan
         assert trader.overview()["markt_sinds_start_pct"] == 0.0  # +10% en -10%
         trader.paper.book["trades"] = [{"markt": "BTC-EUR", "in": 1, "uit": 2, "inzet": 25.0, "resultaat": 1.0, "pct": 4.0, "reden": "signaal"}] * 12
         ws = await hass_ws_client(hass)
+        for i, tf in enumerate(("5m", "15m")):
+            await ws.send_json({"id": 5 + i, "type": "bitvavo_bot/chart", "market": "BTC-EUR", "timeframe": tf})
+            msg = await ws.receive_json()
+            while msg.get("id") != 5 + i:
+                msg = await ws.receive_json()
+            ch = msg["result"]
+            size = 300_000 if tf == "5m" else 900_000
+            assert ch["kort"] and ch["tf_ms"] == size and len(ch["bars"]) > 10
+            assert all(b2[0] - b1[0] == size for b1, b2 in zip(ch["bars"], ch["bars"][1:]))
         await ws.send_json({"id": 9, "type": "bitvavo_bot/trades", "book": "paper"})
-        res = (await ws.receive_json())["result"]
+        msg = await ws.receive_json()
+        while msg.get("id") != 9:
+            msg = await ws.receive_json()
+        assert msg.get("success"), msg
+        res = msg["result"]
         assert res["book"] == "paper" and len(res["trades"]) == 12  # alle trades, niet alleen de laatste tien
         await ws.send_json({"id": 10, "type": "bitvavo_bot/overview"})
         o = (await ws.receive_json())["result"]

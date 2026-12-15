@@ -142,13 +142,37 @@ class BitvavoBotCard extends HTMLElement {
     this.streamOn = !!ev.stream;
     if (this.o && ev.live) {
       this.o = { ...this.o, ...ev.live, book: { ...this.o.book, ...ev.live.book } };
+      this.tickShort();
       this.render();
     }
+  }
+
+  tickShort() {
+    // 5m/15m: de lopende candle opbouwen uit de live koersen
+    const c = this.chart;
+    if (!c || !c.kort || !this.o) return;
+    const m = (this.o.markets || []).find((x) => x.market === this.s.market), p = m && m.price;
+    if (!p) return;
+    const now = Date.now(), bucket = now - (now % c.tf_ms), key = this.s.market + this.s.tf;
+    if (bucket - c.tf_ms > c.last_hour && !this._shortReload && now - (this._shortAt || 0) > 10000) {
+      this._shortAt = now;
+      // er is een candle gesloten die de server nog niet gaf: opnieuw ophalen
+      this._shortReload = true;
+      this.loadChart().finally(() => { this._shortReload = false; });
+    }
+    const t = this.tick;
+    if (!t || t.key !== key || t.bucket !== bucket) this.tick = { key, bucket, o: p, h: p, l: p, c: p };
+    else { t.h = Math.max(t.h, p); t.l = Math.min(t.l, p); t.c = p; }
   }
 
   liveBars() {
     // afgesloten uren van de server + de lopende uurcandle uit de koersstroom
     const c = this.chart, bars = (c && c.bars) || [], f = this.forming && this.forming[this.s.market];
+    if (c && c.kort) {
+      const t = this.tick;
+      if (!bars.length || !t || t.key !== this.s.market + this.s.tf || t.bucket <= bars[bars.length - 1][0]) return bars;
+      return bars.concat([[t.bucket, t.o, t.h, t.l, t.c, 0]]);
+    }
     if (!bars.length || !f || !c.tf_ms || f[0] <= c.last_hour) return bars;
     const bucket = f[0] - (f[0] % c.tf_ms), last = bars[bars.length - 1];
     if (bucket === last[0]) return bars.slice(0, -1).concat([[last[0], last[1], Math.max(last[2], f[2]), Math.min(last[3], f[3]), f[4], last[5] + f[5]]]);
@@ -335,7 +359,7 @@ class BitvavoBotCard extends HTMLElement {
   ${kpi("Trades", b.trades, b.winst_pct_trades == null ? "nog geen afgesloten" : `${nf(b.winst_pct_trades, 0)}% winstgevend`)}
   ${live ? (o.account ? kpi("Saldo Bitvavo", eur(o.account.totaal), `<span title="Vrij in euro · euro in openstaande orders · waarde van alle munten op je account (ook die je zelf kocht)">vrij ${eur(o.account.vrij)} · orders ${eur(o.account.in_orders)} · munten ${eur(o.account.munten)}</span>${o.account.zonder_koers.length ? `<br>zonder koers: ${esc(o.account.zonder_koers.join(", "))}` : ""}`) : kpi("Saldo Bitvavo", eur(o.balance_eur), "vrij in euro")) : kpi("Markt sinds start", o.markt_sinds_start_pct == null ? "–" : pct(o.markt_sinds_start_pct, 1), o.markt_sinds_start_pct != null && b.gem_in_markt ? `niets doen: ${eur((b.gem_in_markt * o.markt_sinds_start_pct) / 100, true)} op gem. ${eur(b.gem_in_markt)} in de markt` : "korf van alle markten, zonder handelen", col(o.markt_sinds_start_pct))}`);
     this.put("r-chead", `<b>${esc(s.market || "–")}</b><span class="px">${price(sel.price)}</span><span style="font-size:13px;font-weight:600;color:${col(sel.change)}">${sel.change == null ? "" : pct(sel.change * 100) + " 24u"}</span><span class="sub">Signaal: <span style="color:#E7EAEE;font-weight:600">${esc(sel.signal || "–")}</span></span>${sel.spread_pct == null ? "" : `<span class="sub" title="Verschil tussen bied- en laatprijs">Spread: <span style="color:#E7EAEE">${nf(sel.spread_pct, 3)}%</span></span>`}<div class="grow"></div>
-      <div class="tfs">${[["1h", "1u"], ["4h", "4u"], ["1d", "1d"]].map(([k, l]) => `<button class="${s.tf === k ? "on" : ""}" data-a="tf" data-v="${k}">${l}</button>`).join("")}</div>`);
+      <div class="tfs">${[["5m", "5m"], ["15m", "15m"], ["1h", "1u"], ["4h", "4u"], ["1d", "1d"]].map(([k, l]) => `<button class="${s.tf === k ? "on" : ""}" data-a="tf" data-v="${k}">${l}</button>`).join("")}</div>`);
     this.put("r-table", `<div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="${s.tab === k ? "on" : ""}" data-a="tab" data-v="${k}">${l}</button>`).join("")}</div><div class="scroll">${table}</div>`);
     this.put("r-eqhead", `<h2>Resultaat sinds start</h2><span class="sub">${live ? "live" : "paper"} · per uur · na kosten</span>`);
     this.put("r-mk", `<h2 style="padding:14px 16px 6px">Markten</h2>${o.markets.map((m) => `<button class="mk ${m.market === s.market ? "on" : ""}" data-a="market" data-v="${esc(m.market)}"><span class="n">${esc(m.market)}${m.held ? `<i class="dot" title="positie open"></i>` : ""}</span><span class="p">${price(m.price)}</span><span class="c" style="color:${col(m.change)}">${m.change == null ? "–" : pct(m.change * 100, 1)}</span><span class="s" style="color:${m.signal === "long" || m.signal === "grid" ? "#7FB0FF" : m.signal === "pauze" ? AMBER : MUTED}" title="${m.signal === "pauze" ? "Geen nieuwe kooporders: trendfilter of noodrem actief" : ""}">${esc(m.signal)}</span></button>`).join("") || `<div class="empty">Nog geen markten.</div>`}`);
@@ -484,7 +508,8 @@ class BitvavoBotCard extends HTMLElement {
     g.font = FONT; g.fillStyle = MUTED;
     const intraday = dt < 86400000, every = Math.max(1, Math.round(n / 6));
     const tlabel = (t, full) => { const d = new Date(t); const day = d.toLocaleDateString("nl-NL", { day: "numeric", month: "short" }); return full && intraday ? day + " " + d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }) : day; };
-    for (let i = 0; i < n; i += every) g.fillText(tlabel(bars[i][0]), Math.max(0, x(i) - 14), H - 4);
+    const xlab = (t) => (dt < 3600000 ? new Date(t).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }) : tlabel(t));
+    for (let i = 0; i < n; i += every) g.fillText(xlab(bars[i][0]), Math.max(0, x(i) - 14), H - 4);
 
     // ---- muis: kruisdraad, prijs- en tijdlabel, uitlezing van de candle
     const h = this.hover;

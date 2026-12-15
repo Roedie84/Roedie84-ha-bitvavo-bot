@@ -12,6 +12,7 @@ Lab en handelt daarna zelf: standaard **paper** (gesimuleerd op live koersen),
 | 0.4 | Preregistratie v2: 3 nieuwe strategieën (relatieve sterkte, trend met marktfilter, volatiliteitsuitbraak), 4 jaar historie, automatisch overstappen op een Lab-kandidaat |
 | 0.5 | Grafiek met muisfuncties: kruisdraad, uitlezing per candle, zoomen, slepen |
 | 0.6 | Directe koersstroom van Bitvavo: koersen per transactie, lopende candle in de grafiek, scherm ververst per seconde, paper-orders elke 5 s getoetst |
+| 0.15 | Preregistratie v7: trendfilter per markt, stop-loss per lot en pauze na slechte 90 dagen getoetst; live uitvoerbaar als ze winnen |
 | 0.14 | Live: echt Bitvavo-saldo elke minuut (dashboard), budget = echt saldo met max totaal als plafond, handmatige verkopen binnen 2 minuten verwerkt tegen de koers |
 | 0.13 | Preregistratie v6: grid op kwartierbars en snellere herkoop getoetst (2 jaar kwartierdata, los van de handel); Lab draait na een update naast de handel |
 | 0.12.3 | Annuleren wacht tot Bitvavo het verwerkt heeft (geen valse fout "staat nog open na annuleren") |

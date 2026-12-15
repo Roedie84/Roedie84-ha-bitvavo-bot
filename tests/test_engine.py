@@ -314,3 +314,19 @@ async def test_buys_respect_free_balance_and_stop_after_refusal():
     await e2.on_grid_bars(items, lim, True)
     assert br.calls == 1  # na de eerste weigering geen nieuwe pogingen meer deze ronde
     assert "te weinig saldo" in e2.book["last_error"]
+
+
+async def test_stop_loss_per_lot_sells_three_steps_down():
+    e, prices = make({"A-EUR": 97.0})
+    grid_s = {**GRID, "levels": 1, "trail": True, "stop_steps": 3}
+    await e.on_bar("A-EUR", flat(4), "grid", grid_s, LIM, True)
+    (pos,) = e.book["positions"]
+    assert pos["stop_px"] == pytest.approx(pos["entry_px"] * 0.94)
+    assert e.summary(prices)["posities"][0]["stop_loss"] == pytest.approx(pos["entry_px"] * 0.94)
+    prices["A-EUR"] = pos["entry_px"] * 0.95  # nog boven de stop
+    await e.check_trailing()
+    assert e.book["positions"]
+    prices["A-EUR"] = pos["entry_px"] * 0.93
+    await e.check_trailing()
+    assert e.book["positions"] == [] and e.book["trades"][-1]["reden"] == "stop-loss"
+    assert e.book["trades"][-1]["resultaat"] < 0

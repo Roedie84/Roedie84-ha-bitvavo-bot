@@ -87,9 +87,9 @@ def test_random_walk_finds_no_edge():
     """Op ruis zonder drift mag niets door de toets komen."""
     data = {f"M{i}-EUR": make_bars(24 * 500, seed=100 + i, vol=0.012) for i in range(4)}
     rep = run_lab(data)
-    assert rep["hypotheses"] == 31
-    assert rep["alpha_gecorrigeerd"] == pytest.approx(0.05 / 31, abs=1e-5)
-    assert len(rep["resultaten"]) == 27 and rep["preregistratie"] == "v6"
+    assert rep["hypotheses"] == 34
+    assert rep["alpha_gecorrigeerd"] == pytest.approx(0.05 / 34, abs=1e-5)
+    assert len(rep["resultaten"]) == 30 and rep["preregistratie"] == "v7"
     assert rep["oordeel"] == "geen edge" and rep["kandidaten"] == []
 
 

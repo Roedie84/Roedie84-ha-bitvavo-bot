@@ -294,6 +294,8 @@ def simulate_grid(
     allow: Callable[[int], bool] | None = None,
     trail: bool = False,
     ref_series: Sequence[float | None] | None = None,
+    stop_steps: int | None = None,
+    close_open: bool = True,
 ) -> list[Trade]:
     """Grid rond een voortschrijdend gemiddelde.
 
@@ -331,6 +333,15 @@ def simulate_grid(
             buy_px, buy_i = lot[0], lot[2]
             lot[3] = min(lot[3], l)
             sell_px = buy_px * (1 + step)
+            if stop_steps:
+                # v7: stop-loss per lot; bij twijfel binnen de bar eerst de stop (voorzichtig)
+                stop_px = buy_px * (1 - stop_steps * step)
+                if l <= stop_px:
+                    out = min(stop_px, o)
+                    done(lot, ts, out, _net(buy_px, out * (1 - costs.slippage), costs.maker, costs.taker))
+                    del open_lots[k]
+                    sold.add(k)
+                    continue
             if trail:
                 peak = lot[4]
                 if peak is not None:
@@ -368,10 +379,30 @@ def simulate_grid(
                 px = min(level_px, o)
                 open_lots[k] = [px, ts, i, min(px, l), None]
     last = bars[-1]
-    for lot in open_lots.values():
-        done(lot, last[0], last[4], _net(lot[0], last[4] * (1 - costs.slippage), costs.maker, costs.taker))
+    if close_open:  # einde van de data: open lots op de slotkoers afrekenen
+        for lot in open_lots.values():
+            done(lot, last[0], last[4], _net(lot[0], last[4] * (1 - costs.slippage), costs.maker, costs.taker))
     trades.sort(key=lambda t: t.entry_ts)
     return trades
+
+
+def live_pause(strategy: str, kwargs: dict, bars: Sequence[Bar], costs: Costs) -> str | None:
+    """v7 live: mag de grid voor de vólgende bar kopen? Geeft de reden van een pauze,
+    of None. Zelfde regels als trend_allow/pause_allow in de backtest."""
+    if not bars:
+        return None
+    if strategy == "grid_trail_trend":
+        closes = [b[4] for b in bars[-TREND_BARS:]]
+        if len(closes) < TREND_BARS or closes[-1] <= sum(closes) / TREND_BARS:
+            return "onder 200d-gemiddelde"
+    elif strategy == "grid_trail_pauze":
+        start = bars[-1][0] - PAUSE_MS - 30 * 86_400_000  # 30 dagen aanloop voor lots die al liepen
+        recent = [b for b in bars if b[0] >= start]
+        base = simulate_grid(recent, costs=costs, close_open=False, **kwargs)
+        cutoff = bars[-1][0] + 3_600_000 - PAUSE_MS
+        if sum(t.net for t in base if t.exit_ts >= cutoff) < -1e-12:
+            return "laatste 90 dagen negatief"
+    return None
 
 
 FINE_MS = 900_000  # kwartierbars (preregistratie v6)
@@ -395,6 +426,41 @@ def hourly_ref_on_fine(bars: Sequence[Bar], n: int) -> list[float | None]:
                 total -= closes[-n - 1]
         hour, last_close = key, b[4]
         out.append(total / n if len(closes) >= n else None)
+    return out
+
+
+TREND_BARS = 200 * 24  # v7: 200-daags gemiddelde op uurbars
+PAUSE_MS = 90 * 86_400_000  # v7: terugkijkperiode van de eigen resultaten
+
+
+def trend_allow(bars: Sequence[Bar], n: int = TREND_BARS) -> list[bool]:
+    """v7: per bar i mag de grid kopen als de slotkoers van bar i-1 boven het
+    n-bars gemiddelde lag (geen vooruitkijken)."""
+    closes = [b[4] for b in bars]
+    avg = sma(closes, n)
+    out = [False] * len(bars)
+    for i in range(1, len(bars)):
+        a = avg[i - 1]
+        out[i] = a is not None and closes[i - 1] > a
+    return out
+
+
+def pause_allow(bars: Sequence[Bar], base: Sequence[Trade], window_ms: int = PAUSE_MS) -> list[bool]:
+    """v7: per bar i mag de grid kopen als de trades die de gewone grid in de
+    afgelopen window_ms (vóór bar i) afsloot samen niet negatief waren."""
+    exits = sorted((t.exit_ts, t.net) for t in base)
+    out = [True] * len(bars)
+    lo = hi = 0
+    total = 0.0
+    for i, b in enumerate(bars):
+        ts = b[0]
+        while hi < len(exits) and exits[hi][0] < ts:
+            total += exits[hi][1]
+            hi += 1
+        while lo < hi and exits[lo][0] < ts - window_ms:
+            total -= exits[lo][1]
+            lo += 1
+        out[i] = total >= -1e-12
     return out
 
 
@@ -524,6 +590,21 @@ def param_specs() -> dict[str, dict[str, dict]]:
             for s in (0.02, 0.03, 0.05)
             for lv in (3, 5)
         },
+        # ---- preregistratie v7: remmen op de grid met trailing ----
+        **{
+            name: {
+                f"stap{int(s * 1000) / 10}% x{lv}": {
+                    "ref_n": 50, "step": s, "levels": lv, "max_hold": 200, "trail": True, **extra
+                }
+                for s in (0.02, 0.03, 0.05)
+                for lv in (3, 5)
+            }
+            for name, extra in (
+                ("grid_trail_trend", {}),
+                ("grid_trail_stop", {"stop_steps": 3}),
+                ("grid_trail_pauze", {}),
+            )
+        },
         # ---- preregistratie v6: kwartieruitvoering (zelfde stappen en niveaus) ----
         "grid_snel": {
             f"stap{int(s * 1000) / 10}% x{lv}": {"ref_n": 50, "step": s, "levels": lv, "max_hold": 800}
@@ -559,6 +640,9 @@ HYPOTHESES: tuple[tuple[str, tuple[str, ...], bool, str], ...] = (
     ("grid_trend", ("1h", "4h"), False, "v4"),
     ("grid_brake", ("1h", "4h"), False, "v4"),
     ("grid_trail", ("1h", "4h"), False, "v5"),
+    ("grid_trail_trend", ("1h",), False, "v7"),
+    ("grid_trail_stop", ("1h",), False, "v7"),
+    ("grid_trail_pauze", ("1h",), False, "v7"),
 )
 # v6: getoetst op kwartierbars (2 jaar). (strategie, tijdschaal)
 FINE_HYPOTHESES: tuple[tuple[str, str], ...] = (
@@ -569,7 +653,7 @@ FINE_HYPOTHESES: tuple[tuple[str, str], ...] = (
 )
 # Nog niet live uit te voeren: alleen onderzoek tot de handelsmotor kwartieruitvoering kent.
 RESEARCH_KEYS = frozenset(f"{s} {t}" for s, t in FINE_HYPOTHESES)
-GRID_FAMILY = {"grid", "grid_trend", "grid_brake", "grid_trail"}
+GRID_FAMILY = {"grid", "grid_trend", "grid_brake", "grid_trail", "grid_trail_trend", "grid_trail_stop", "grid_trail_pauze"}
 POOLED = {h[0] for h in HYPOTHESES if h[2]}
 SHORT = {"donchian_short", "ema_cross_short"}  # alleen te simuleren: Bitvavo biedt margin niet via de API
 
@@ -595,8 +679,14 @@ def compute_target(strategy: str, kwargs: dict, market: str, bars: Sequence[Bar]
 def run_strategy(
     strategy: str, kwargs: dict, market: str, bars: Sequence[Bar], ctx, tf_ms: int, costs: Costs
 ) -> list[Trade]:
-    if strategy in ("grid", "grid_trail"):
+    if strategy in ("grid", "grid_trail", "grid_trail_stop"):
         trades = simulate_grid(bars, costs=costs, **kwargs)
+    elif strategy == "grid_trail_trend":
+        ok = trend_allow(bars)
+        trades = simulate_grid(bars, costs=costs, allow=lambda i: ok[i], **kwargs)
+    elif strategy == "grid_trail_pauze":
+        ok = pause_allow(bars, simulate_grid(bars, costs=costs, **kwargs))
+        trades = simulate_grid(bars, costs=costs, allow=lambda i: ok[i], **kwargs)
     elif strategy in ("grid_snel", "grid_trail_snel"):
         # uurniveaus, uitvoering per kwartier: bars zijn hier kwartierbars
         ref = hourly_ref_on_fine(bars, kwargs["ref_n"])
@@ -625,6 +715,9 @@ STRATEGY_LABELS = {
     "grid_trend": "Grid met trendfilter (BTC > 200d)",
     "grid_brake": "Grid met noodrem per markt",
     "grid_trail": "Grid met trailing take-profit",
+    "grid_trail_trend": "Grid trailing + trendfilter per markt (200d)",
+    "grid_trail_stop": "Grid trailing + stop-loss per lot (3 stappen)",
+    "grid_trail_pauze": "Grid trailing + pauze na slechte 90 dagen",
     "grid_snel": "Grid uurniveaus, per kwartier uitgevoerd",
     "grid_trail_snel": "Grid trailing, per kwartier uitgevoerd",
     "rel_strength": "Relatieve sterkte (top 3, wekelijks)",

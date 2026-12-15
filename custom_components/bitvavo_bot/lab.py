@@ -122,7 +122,7 @@ def closed_bars(hour_bars: Sequence[Bar], factor: int, base_ms: int = 3_600_000)
     return out
 
 
-PREREG = "v6"
+PREREG = "v7"
 FINE_DAYS = 730  # v6: kwartierhistorie van 2 jaar
 REGIME_MARKET = "BTC-EUR"
 REGIME_DAYS = 200

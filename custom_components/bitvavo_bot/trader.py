@@ -20,7 +20,7 @@ from .api import BitvavoError, BitvavoPrivateClient
 from .brokers import LiveBroker, PaperBroker
 from .engine import BrokerError, Engine, Limits, new_book
 from .lab import DAY_MS, TIMEFRAMES, Context, closed_bars, recent_performance, resample, select_params
-from .strategies import GRID_FAMILY, RESEARCH_KEYS, SHORT, STRATEGY_LABELS, Costs, brake_series, compute_target, ema, param_specs, sma
+from .strategies import GRID_FAMILY, RESEARCH_KEYS, SHORT, STRATEGY_LABELS, Costs, brake_series, compute_target, ema, live_pause, param_specs, sma
 from .stream import BitvavoStream
 
 _LOGGER = logging.getLogger(__name__)
@@ -257,6 +257,10 @@ class Trader:
                     bars, kwargs["ref_n"], kwargs["step"], kwargs["levels"]
                 )[-1]:
                     kwargs = {**kwargs, "levels": 0, "pauze": "noodrem"}
+                elif kwargs and bars and strat in ("grid_trail_trend", "grid_trail_pauze"):
+                    reason = live_pause(strat, kwargs, bars, Costs())  # zelfde kosten als het Lab
+                    if reason:
+                        kwargs = {**kwargs, "levels": 0, "pauze": reason}
                 change = hour[-1][4] / hour[-25][4] - 1 if len(hour) > 25 else None
                 # koers bij de start van paper, voor de vergelijking met 'niets doen'
                 i = bisect_right(hour, self.paper.book["started"], key=lambda r: r[0]) - 1
@@ -315,7 +319,7 @@ class Trader:
             for e in self.engines():
                 e.roll_day(now, self.prices, self.limits)
                 await e.enforce_day_stop()
-                if e.book["orders"] or any(p.get("trail") for p in e.book["positions"]):
+                if e.book["orders"] or any(p.get("trail") or p.get("stop_px") for p in e.book["positions"]):
                     await e.poll()
             self.stream.reset_extremes()
             await self._check_events()
@@ -324,7 +328,7 @@ class Trader:
 
     async def async_fast_tick(self) -> None:
         """Elke paar seconden: paper-limietorders toetsen aan de koersstroom."""
-        busy = self.paper.book["orders"] or any(p.get("trail") for p in self.paper.book["positions"])
+        busy = self.paper.book["orders"] or any(p.get("trail") or p.get("stop_px") for p in self.paper.book["positions"])
         if not self.stream.fresh or not busy or self._lock.locked():
             return
         async with self._lock:
@@ -346,7 +350,7 @@ class Trader:
         Vraagt Bitvavo niets; alleen een verkoop is een echte order."""
         if not self.stream.fresh or self._lock.locked():
             return
-        todo = [e for e in self.engines() if any(p.get("trail") for p in e.book["positions"])]
+        todo = [e for e in self.engines() if any(p.get("trail") or p.get("stop_px") for p in e.book["positions"])]
         if not todo:
             return
         async with self._lock:

@@ -223,6 +223,7 @@ class Engine:
             "trailing": bool(tr),
             "trail_top": tr.get("peak") if tr else None,
             "trail_stop": tr.get("stop") if tr else None,
+            "stop_loss": p.get("stop_px"),
             "waarde": round(p["amount"] * px, 2) if px else None,
             "resultaat": round(result, 2) if result is not None else None,
             "pct": round(100 * result / p["cost"], 2) if result is not None and p["cost"] else None,
@@ -509,7 +510,7 @@ class Engine:
             self._spent(quote)
             if fill:
                 pos = self._open_position(market, fill, k, ctx["bar_ts"])
-                await self._place_take_profit(pos, kwargs["step"], kwargs.get("trail", False))
+                await self._place_take_profit(pos, kwargs["step"], kwargs.get("trail", False), kwargs.get("stop_steps"))
             return
         order = await self.broker.limit_buy(market, level_px, quote)
         self._spent(quote)
@@ -523,6 +524,7 @@ class Engine:
                     "bar": ctx["bar_ts"],
                     "step": kwargs["step"],
                     "trail": kwargs.get("trail", False),
+                    "stop_steps": kwargs.get("stop_steps"),
                     "placed": now,  # laatste keer geplaatst/bijgesteld
                     "sinds": (ctx.get("since") or {}).get(k) or now,  # sinds wanneer dit niveau een order heeft
                 }
@@ -570,7 +572,11 @@ class Engine:
         if len(eq) > 3000:
             self.book["equity"] = eq[:1500:2] + eq[1500:]
 
-    async def _place_take_profit(self, pos: dict, step: float, trail: bool = False) -> None:
+    async def _place_take_profit(
+        self, pos: dict, step: float, trail: bool = False, stop_steps: int | None = None
+    ) -> None:
+        if stop_steps:
+            pos["stop_px"] = pos["entry_px"] * (1 - stop_steps * step)  # v7: stop-loss per lot
         if trail:
             # geen limietorder: de bot volgt de koers zelf en verkoopt met een marktorder
             pos["trail"] = {"target": pos["entry_px"] * (1 + step), "step": step, "peak": None}
@@ -578,11 +584,19 @@ class Engine:
         await self._place_limit_take_profit(pos, step)
 
     async def check_trailing(self) -> None:
-        """Trailing take-profit: doel geraakt -> top volgen -> verkopen onder de stop."""
-        for pos in [p for p in self.book["positions"] if p.get("trail")]:
-            t = pos["trail"]
+        """Trailing take-profit: doel geraakt -> top volgen -> verkopen onder de stop.
+        Ook de stop-loss per lot (v7) wordt hier bewaakt."""
+        for pos in [p for p in self.book["positions"] if p.get("trail") or p.get("stop_px")]:
             px = await self.broker.price(pos["market"])
             if not px:
+                continue
+            if pos.get("stop_px") and px <= pos["stop_px"]:
+                await self._cancel_orders(pos_id=pos["id"])
+                if any(p["id"] == pos["id"] for p in self.book["positions"]):
+                    await self._sell_market(pos, "stop-loss")
+                continue
+            t = pos.get("trail")
+            if not t:
                 continue
             if t["peak"] is None:
                 if px >= t["target"]:
@@ -655,7 +669,7 @@ class Engine:
             b["orders"].remove(order)
             pos = self._settle(order, result, order.get("bar") or 0)
             if pos is not None and order["side"] == "buy":
-                await self._place_take_profit(pos, order["step"], order.get("trail", False))
+                await self._place_take_profit(pos, order["step"], order.get("trail", False), order.get("stop_steps"))
 
     # -------------------------------------------------------------- noodstop
 

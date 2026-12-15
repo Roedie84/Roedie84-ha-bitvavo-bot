@@ -107,7 +107,7 @@ def test_param_specs_are_the_preregistered_ones():
         "donchian": 6, "ema_cross": 4, "rsi_dip": 6, "grid": 6,
         "rel_strength": 3, "donchian_regime": 6, "vol_breakout": 6,
         "donchian_short": 6, "ema_cross_short": 4,
-        "grid_trend": 6, "grid_brake": 6, "grid_trail": 6, "grid_snel": 6, "grid_trail_snel": 6,
+        "grid_trend": 6, "grid_brake": 6, "grid_trail": 6, "grid_snel": 6, "grid_trail_snel": 6, "grid_trail_trend": 6, "grid_trail_stop": 6, "grid_trail_pauze": 6,
     }
     bars = make_bars(1500, seed=9, vol=0.015)
     ctx = Context({"BTC-EUR": bars, "X-EUR": bars})
@@ -251,3 +251,46 @@ def test_trailing_has_no_lookahead():
     full = [t for t in simulate_grid(bars, 50, 0.02, 3, 200, Costs(), trail=True) if t.exit_ts < cut]
     part = [t for t in simulate_grid(bars[:2001], 50, 0.02, 3, 200, Costs(), trail=True) if t.exit_ts < cut]
     assert full == part
+
+
+def test_v7_stop_loss_sells_lot_three_steps_down():
+    from custom_components.bitvavo_bot.strategies import Costs, simulate_grid
+
+    bars = [(i * H, 100.0, 100.0, 100.0, 100.0, 1.0) for i in range(5)]
+    bars += [
+        (5 * H, 100.0, 100.0, 97.9, 98.0, 1.0),  # koopt op 98 (2% stap)
+        (6 * H, 98.0, 98.0, 93.0, 93.5, 1.0),  # stop op 98 × 0,94 = 92,12: nog niet
+        (7 * H, 93.5, 93.5, 92.0, 92.5, 1.0),  # nu wel
+    ]
+    no_stop = simulate_grid(bars, 5, 0.02, 1, 200, Costs(), trail=True)
+    stop = simulate_grid(bars, 5, 0.02, 1, 200, Costs(), trail=True, stop_steps=3)
+    assert len(stop) == 1 and stop[0].exit_ts == 7 * H
+    assert stop[0].gross == pytest.approx(98 * 0.94 / 98 - 1)
+    assert no_stop[0].exit_ts == 7 * H and no_stop[0].gross == pytest.approx(92.5 / 98 - 1)  # pas aan het eind
+
+
+def test_v7_trend_and_pause_filters_never_look_ahead():
+    from custom_components.bitvavo_bot.strategies import Trade, pause_allow, trend_allow
+
+    bars = [(i * H, 1.0, 1.0, 1.0, float(c), 1.0) for i, c in enumerate([10, 10, 10, 20, 5])]
+    assert trend_allow(bars, 3) == [False, False, False, False, True]  # bar 4 kijkt naar bar 3: 20 > 13,3
+    day = 86_400_000
+    bars = [(d * day, 1, 1, 1, 1, 1) for d in range(200)]
+    loss = Trade(0, 50 * day, -0.05, 1, "", 1, -0.05, 0, 0)
+    win = Trade(0, 100 * day, 0.08, 1, "", 1, 0.08, 0, 0)
+    ok = pause_allow(bars, [loss, win], 90 * day)
+    assert ok[50] and not ok[51]  # pas na het verlies, niet ervoor
+    assert not ok[100] and ok[101]  # winst telt vanaf de dag erna: samen weer positief
+    assert ok[141] is True
+
+
+def test_v7_live_pause_matches_rules():
+    from custom_components.bitvavo_bot.strategies import Costs, live_pause
+
+    up = [(i * H, 1.0 + i * 1e-4, 1.0 + i * 1e-4, 1.0 + i * 1e-4, 1.0 + i * 1e-4, 1.0) for i in range(4900)]
+    kw = {"ref_n": 50, "step": 0.03, "levels": 3, "max_hold": 200, "trail": True}
+    assert live_pause("grid_trail_trend", kw, up, Costs()) is None
+    down = [(t, 2 - c, 2 - c, 2 - c, 2 - c, v) for t, _o, _h, _l, c, v in up]
+    assert live_pause("grid_trail_trend", kw, down, Costs()) == "onder 200d-gemiddelde"
+    assert live_pause("grid_trail_trend", kw, up[:100], Costs()) == "onder 200d-gemiddelde"  # te weinig historie
+    assert live_pause("grid_trail_pauze", kw, up, Costs()) is None  # geen trades: geen pauze

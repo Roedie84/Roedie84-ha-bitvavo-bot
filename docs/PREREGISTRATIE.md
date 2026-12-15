@@ -271,3 +271,31 @@ kwartiercandles (15 minuten) van de laatste 2 jaar, per markt.
 24 hypothesetoetsen op 6 universums zonder patroon (8 markten × 2 jaar
 kwartierbars; zijwaarts, stijgend, dalend): 0× een vals "kandidaat", bij
 130–530 trades per hypothese.
+
+
+---
+
+# Preregistratie v7 – remmen op de grid, vastgelegd op 15-12-2026
+
+Aanleiding: ALGO en NEAR gaven in paper slechte trades (aanhoudend dalende
+markten: alle niveaus gekocht, geen herstel, verkocht door de tijdstop).
+Vraag: beperkt een rem dat verlies zonder de winst van de grid op te eten?
+Alle drie bouwen voort op grid_trail 1h (de huidige strategie), zelfde
+parametersets (stap 2/3/5% × 3/5 niveaus), zelfde kosten.
+
+| Strategie | Regel |
+|---|---|
+| grid_trail_trend | Geen nieuwe kooporders in een markt waarvan de slotkoers van het vorige uur onder het eigen 200-daags gemiddelde (4800 uurbars) ligt. Lopende lots worden gewoon afgebouwd. |
+| grid_trail_stop | Stop-loss per lot: zakt de koers 3 stappen onder de aankoopprijs, dan direct verkopen (taker). Raakt een bar zowel stop als doel, dan telt de stop (voorzichtig). |
+| grid_trail_pauze | Geen nieuwe kooporders in een markt waarvan de trades die de gewone grid_trail in de 90 dagen vóór dat uur afsloot samen negatief waren. De gewone grid wordt in de schaduw doorgerekend, zodat een markt ook weer uit de pauze komt. |
+
+- Alleen 1h, walk-forward 180/60 dagen, dezelfde 7 eisen.
+- Totaal 34 hypotheses: drempel p < 0,05 / 34 = 0,0015 (ook voor v1–v6).
+- Een geslaagde v7-variant wordt live uitvoerbaar: de handelsmotor kent de
+  pauzes en de stop-loss. De bot stapt alleen over als de variant ≥ 0,2%-punt
+  per trade beter is dan de huidige strategie (bestaande regel).
+
+## Controle van de toets zelf
+24 hypothesetoetsen op 8 universums zonder patroon (8 markten × 900 dagen
+uurbars; zijwaarts, stijgend, dalend): 0× een vals "kandidaat"
+(laagste p 0,12), bij 104–1061 trades per hypothese.

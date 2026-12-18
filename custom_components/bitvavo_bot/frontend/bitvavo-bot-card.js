@@ -27,6 +27,9 @@ button{font-family:inherit;cursor:pointer}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:12px 24px;border-bottom:1px solid #1D2430;background:#0E1218}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
 .brand small{font-weight:400;font-size:12px;color:${MUTED}}
+.bookseg{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:${MUTED};background:#161C26;border-radius:999px;padding:2px 4px 2px 10px}
+.bookseg button{border:0;border-radius:999px;padding:0 10px;min-height:26px;font-size:12px;font-weight:600;background:transparent;color:${MUTED};cursor:pointer}
+.bookseg button.on{background:${BLUE};color:#06101F}.bookseg button.on.live{background:${DOWN};color:#fff}
 .seg{display:flex;background:#161C26;border-radius:8px;padding:3px;gap:3px}
 .seg button{border:0;border-radius:6px;padding:0 18px;min-height:44px;font-size:13px;font-weight:600;background:transparent;color:${MUTED};display:flex;align-items:center;gap:6px}
 .seg button.on{background:${BLUE};color:#06101F}
@@ -144,7 +147,11 @@ class BitvavoBotCard extends HTMLElement {
     this.forming = ev.candles || {};
     this.streamOn = !!ev.stream;
     if (this.o && ev.live) {
-      this.o = { ...this.o, ...ev.live, book: { ...this.o.book, ...ev.live.book } };
+      // live aan: ev.live is het live-boek, ev.alt het paper-boek dat ernaast draait
+      const want = this.s.book || this.o.view;
+      const src = ev.alt && ev.alt.view === want && ev.live.view !== want ? ev.alt : ev.live;
+      if (src.view !== this.o.view) { this.load(); return; }  // ander boek dan getoond: volledig ophalen
+      this.o = { ...this.o, ...src, book: { ...this.o.book, ...src.book } };
       this.tickShort();
       this.render();
     }
@@ -187,7 +194,9 @@ class BitvavoBotCard extends HTMLElement {
     if (!this._hass || this._busy) return;
     this._busy = true;
     try {
-      this.o = await this._hass.callWS({ type: "bitvavo_bot/overview" });
+      const req = { type: "bitvavo_bot/overview" };
+      if (this.s.book) req.book = this.s.book;
+      this.o = await this._hass.callWS(req);
       this.loadErr = null;
       if (!this.s.market && this.o.markets.length) this.s.market = this.o.markets[0].market;
       if (!this.s.tf) this.s.tf = (this.o.plan && this.o.plan.tijdschaal) || "4h";
@@ -201,7 +210,9 @@ class BitvavoBotCard extends HTMLElement {
     if (!this._hass || !this.s.market) return;
     const key = this.s.market + this.s.tf;
     try {
-      const c = await this._hass.callWS({ type: "bitvavo_bot/chart", market: this.s.market, timeframe: this.s.tf });
+      const req = { type: "bitvavo_bot/chart", market: this.s.market, timeframe: this.s.tf };
+      if (this.o && this.o.view) req.book = this.o.view;
+      const c = await this._hass.callWS(req);
       if (key === this.s.market + this.s.tf) { this.chart = c; this.renderLegend(); this.draw(); }
     } catch (e) { /* grafiek blijft staan */ }
   }
@@ -218,6 +229,7 @@ class BitvavoBotCard extends HTMLElement {
     if (a === "tab") s.tab = v;
     else if (a === "tf") { s.tf = v; this.chart = null; this.view = { n: 160, off: 0 }; this.loadChart(); }
     else if (a === "market") { if (v !== s.market) { s.market = v; this.chart = null; this.view = { n: 160, off: 0 }; this.loadChart(); } }
+    else if (a === "book") { s.book = v; this._busy = false; this.load().then(() => { this.chart = null; this.loadChart(); }); }
     else if (a === "paper") { if (o.mode === "live") s.modal = "paper"; }
     else if (a === "live") { if (o.mode !== "live") s.modal = o.lock.state === "op slot" ? "locked" : "live"; }
     else if (a === "stop") s.modal = "stop";
@@ -236,7 +248,7 @@ class BitvavoBotCard extends HTMLElement {
 
   async exportCsv() {
     try {
-      const book = this.o.mode === "live" ? "live" : "paper";
+      const book = this.o.view || (this.o.mode === "live" ? "live" : "paper");
       const res = await this._hass.callWS({ type: "bitvavo_bot/trades", book });
       const iso = (ms) => new Date(ms).toISOString();
       const num = (v) => String(v ?? "").replace(".", ",");
@@ -320,6 +332,7 @@ class BitvavoBotCard extends HTMLElement {
     const dataPill = o.data.status === "gereed" ? `<span class="pill">Data gereed · ${o.markets.length} markten</span>` : `<span class="pill ${o.data.status === "fout" ? "bad" : "warn"}">Data ${esc(o.data.status)} ${esc(o.data.progress || "")}</span>`;
     const finePill = o.data.fine ? `<span class="pill warn" title="Lab v6 haalt kwartiercandles op (2 jaar); de handel loopt gewoon door">${esc(o.data.fine)}</span>` : "";
     const planPill = !plan ? `<span class="pill warn">Wacht op Lab</span>` : plan.bewezen ? `<span class="pill ok">Strategie door Lab</span>` : `<span class="pill warn">Strategie onbewezen</span>`;
+    const viewPill = o.mode === "live" ? `<span class="bookseg" title="Paper draait naast live gewoon door. Kies welk boek je hier ziet; het verandert niets aan de handel.">Bekijk <button data-a="book" data-v="live" class="${o.view === "live" ? "on live" : ""}">Live</button><button data-a="book" data-v="paper" class="${o.view === "paper" ? "on" : ""}">Paper</button></span>` : "";
     const livePill = this.streamOn ? `<span class="pill ok" title="Koersen komen direct van Bitvavo binnen"><i class="pulse"></i>Live koersen</span>` : `<span class="pill warn" title="De directe koersstroom is er niet; koersen worden per minuut opgehaald">Koersen per minuut</span>`;
     const kpi = (l, v, sub, c) => `<div class="card kpi"><div class="l">${l}</div><div class="v" style="color:${c || "#E7EAEE"}">${v}</div><div class="sub">${sub}</div></div>`;
     const rows = (list, fn, cols, empty) => (list.length ? `<table><thead><tr>${cols.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${list.map(fn).join("")}</tbody></table>` : `<div class="empty">${empty}</div>`);
@@ -352,7 +365,7 @@ class BitvavoBotCard extends HTMLElement {
     this.put("r-head", `<div class="brand"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" rx="7" fill="#12254F"/><rect x="6" y="12" width="4" height="9" rx="1" fill="${DOWN}"/><rect x="12" y="9" width="4" height="9" rx="1" fill="${UP}"/><rect x="18" y="5" width="4" height="11" rx="1" fill="${UP}"/></svg>Bitvavo Bot <small>v${esc(o.version)}</small></div>
   <div class="seg" role="group" aria-label="Modus"><button class="${live ? "" : "on"}" data-a="paper">Paper</button><button class="${live ? "on live" : ""}" data-a="live">${lock.state === "op slot" ? `<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>` : ""}Live · echt geld</button></div>
   <button class="pill ${o.trading ? "ok" : "warn"}" data-a="trading" aria-label="Handel aan of uit">${o.trading ? "● Handel actief" : "❚❚ Handel gepauzeerd"}</button>
-  ${livePill}${dataPill}${finePill}${planPill}${b.dagstop ? `<span class="pill bad">Dagstop actief</span>` : ""}
+  ${viewPill}${livePill}${dataPill}${finePill}${planPill}${b.dagstop ? `<span class="pill bad">Dagstop actief</span>` : ""}
   <div class="grow"></div><button class="stop" data-a="stop">Noodstop</button>`);
     this.put("r-ban", `${s.error ? `<div class="banner bad">${esc(s.error)} <button class="pill" data-a="dismiss">Sluiten</button></div>` : ""}${b.laatste_fout ? `<div class="banner bad">Laatste fout: ${esc(b.laatste_fout)}</div>` : ""}${o.resume_error ? `<div class="banner bad">Live kon na de herstart niet worden hervat: ${esc(o.resume_error)}</div>` : ""}${!plan ? `<div class="banner">Er wordt nog niet gehandeld: de koersdata wordt opgehaald en het Lab moet eerst draaien. Daarna kiest de bot zelf een strategie en start paper trading.</div>` : ""}`);
     this.put("r-kpi", `${kpi(live ? "Resultaat live" : "Resultaat paper", eur(b.resultaat, true), `gerealiseerd ${eur(b.gerealiseerd, true)}`, col(b.resultaat))}

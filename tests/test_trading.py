@@ -117,6 +117,18 @@ async def test_paper_starts_and_live_is_locked(hass: HomeAssistant, tmp_path):
             assert trader.live_engine.book["positions"] == []
             assert not [c for c in ex.calls if c[0] == "POST"]  # aanzetten plaatst zelf geen order
             assert trader.live_engine.book is not trader.paper.book
+            # paper en live draaien tegelijk; het scherm kan beide boeken tonen
+            assert trader.engines() == [trader.paper, trader.live_engine]
+            o_live, o_paper = trader.overview(), trader.overview(view="paper")
+            assert o_live["view"] == "live" and o_paper["view"] == "paper" and o_paper["mode"] == "live"
+            assert o_paper["account"] is None and o_paper["limits"] == trader.limits.__dict__
+            assert o_live["limits"] == trader.live_limits.__dict__
+            got = []
+            trader._listeners.add(got.append)
+            trader._pushed = None
+            trader.push_live()
+            trader._listeners.discard(got.append)
+            assert got and got[0]["live"]["view"] == "live" and got[0]["alt"]["view"] == "paper"
 
             await hass.services.async_call(
                 "number", "set_value", {"entity_id": "number.bitvavo_bot_max_per_koop", "value": 50}, blocking=True

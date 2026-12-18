@@ -23,7 +23,9 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_trades)
 
 
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/overview"})
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/overview", vol.Optional("book"): vol.In(["paper", "live"])}
+)
 @callback
 def ws_overview(hass, connection, msg) -> None:
     m = _manager(hass)
@@ -31,7 +33,7 @@ def ws_overview(hass, connection, msg) -> None:
         connection.send_error(msg["id"], "not_loaded", "Bitvavo Bot is niet geladen")
         return
     r = m.report or {}
-    data = m.trader.overview()
+    data = m.trader.overview(view=msg.get("book"))
     data.update(
         {
             "version": VERSION,
@@ -58,6 +60,7 @@ def ws_overview(hass, connection, msg) -> None:
         vol.Required("type"): f"{DOMAIN}/chart",
         vol.Required("market"): str,
         vol.Optional("timeframe", default="1h"): vol.In(["5m", "15m", "1h", "4h", "1d"]),
+        vol.Optional("book"): vol.In(["paper", "live"]),
     }
 )
 @websocket_api.async_response
@@ -67,9 +70,9 @@ async def ws_chart(hass, connection, msg) -> None:
         connection.send_error(msg["id"], "not_found", "Onbekende markt")
         return
     if msg["timeframe"] in SHORT_CHART:
-        data = await m.trader.async_short_chart(msg["market"], msg["timeframe"])
+        data = await m.trader.async_short_chart(msg["market"], msg["timeframe"], view=msg.get("book"))
     else:
-        data = await hass.async_add_executor_job(m.trader.chart, msg["market"], msg["timeframe"])
+        data = await hass.async_add_executor_job(m.trader.chart, msg["market"], msg["timeframe"], 600, msg.get("book"))
     connection.send_result(msg["id"], data)
 
 

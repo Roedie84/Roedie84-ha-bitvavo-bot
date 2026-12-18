@@ -12,6 +12,7 @@ Lab en handelt daarna zelf: standaard **paper** (gesimuleerd op live koersen),
 | 0.4 | Preregistratie v2: 3 nieuwe strategieën (relatieve sterkte, trend met marktfilter, volatiliteitsuitbraak), 4 jaar historie, automatisch overstappen op een Lab-kandidaat |
 | 0.5 | Grafiek met muisfuncties: kruisdraad, uitlezing per candle, zoomen, slepen |
 | 0.6 | Directe koersstroom van Bitvavo: koersen per transactie, lopende candle in de grafiek, scherm ververst per seconde, paper-orders elke 5 s getoetst |
+| 0.18 | Dashboard: bij live ook het paper-boek bekijken (paper draait ernaast door) |
 | 0.17 | Risicogrenzen apart voor paper en live (eigen entiteiten number.bitvavo_bot_live_*) |
 | 0.16 | Grafiek: ook 5 en 15 minuten (rechtstreeks bij Bitvavo, lopende candle live uit de koersstroom) |
 | 0.15 | Preregistratie v7: trendfilter per markt, stop-loss per lot en pauze na slechte 90 dagen getoetst; live uitvoerbaar als ze winnen |

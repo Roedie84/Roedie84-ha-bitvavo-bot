@@ -1,5 +1,5 @@
 {
- "versie": "0.17.0",
+ "versie": "0.18.0",
  "bestanden": {
   "__init__.py": "b15916ad6a0661dde17d405e86c644d7c9216d5d5443ac82ba8756913af08a0e",
   "api.py": "f411519c90c5084ac82803d067fc0939d7bf3d3c80252021c6d79be9f0f92e66",
@@ -10,13 +10,13 @@
   "brokers.py": "4e34cce1e049d16c69ed3fd0283d72ab366e45db27b32619e115f5165a412040",
   "button.py": "04285be3cfbf08c2cce94f8bc1e6fcfb4d2cabfe7f4f76403211f9c4c8ee0b66",
   "config_flow.py": "4744d8b655d223b6f65598c73dea8ce2c8e6726369e602f8374aa6dc6155eeae",
-  "const.py": "bf93c3f28b3787d7bfd8232a6b57ff3ec22f6ec7e3a04b16bd1d8c37c7922fa0",
+  "const.py": "d36bfdd7c9024d1f70a311270da59c5a4bf90864b386a143707b704f164ab7a8",
   "engine.py": "bee424d79885ad8c10d1299b595d3da7aa41111572f001a8e03d27b88e54fc5e",
   "entity.py": "6c4a60f6e8b70078eaa8def1edfea470d74dba72c5f62b8d5e14fb749e703550",
-  "frontend/bitvavo-bot-card.js": "5ac407323bdffed08efb9fe2a6778a63283ec03cf78125288363491f6ee3fd06",
+  "frontend/bitvavo-bot-card.js": "f28faf4d3235783d286283be019d7673fcf32fc2197f6649eeefdb4cdb872130",
   "lab.py": "16505e4ff4cb0132e3c11d64dcf2d6ca0bf6d419917109101a07d6289c3e7ffc",
   "manager.py": "9f42eeecad98face8b180bb05e10c036317e81e3a8477b000430b1c99b2cfc25",
-  "manifest.json": "a7df9edf088ef026a60b902dcada9196fd3c399383fca6bb10dac3db7bae52af",
+  "manifest.json": "ac1c66cc35ef3956a5be17224a668d731ad2d67c005a6b54f786749d5d7463ff",
   "number.py": "e4a168f5552afe7d8cbf285cad6fd1453308d3790ef827fd2f6b207f977ecca0",
   "sensor.py": "32f0984335f74bd29de2bef87fdb6a2b66c639d37d8a81df54fae7d008112064",
   "services.yaml": "4ca80ab507001f415c40cb3ce55508e8a737e74d79469921e4f17663ff9ff924",
@@ -25,9 +25,9 @@
   "stream.py": "b94f0a5489994160b00062626f4ffe4ed451fc08507fe4941885136dca2dd81b",
   "strings.json": "25ea68e28127c47287ee517b4767eee84dc4e3327c7529ce99f7549319281fc8",
   "switch.py": "5cd9f89174b3b0b291bc5e97b9b692fa2a325973cbba78d41ec706751b354058",
-  "trader.py": "f90f63847ecc22743c5e7c68fff2a21db54527baad0bc1ad010b5ecc3e969321",
+  "trader.py": "c5a85bb057cddead99d795bc4116bb13d3258121bc80ef9951001ee996d0dfe7",
   "translations/en.json": "a56969183d43951dae07ebf9fa47fff8d2630e2668d16aa8463ba44d235b8c4c",
   "translations/nl.json": "25ea68e28127c47287ee517b4767eee84dc4e3327c7529ce99f7549319281fc8",
-  "websocket.py": "8bc29119eb3f8d5ec1b0b1300501d53fde0fd4aaf6d50aec7c5f6a860c9eb125"
+  "websocket.py": "1c64c0bc04b37088dd000f54bbf171b34fea6566f10b8b98a8ec2d8428d65f6a"
  }
 }

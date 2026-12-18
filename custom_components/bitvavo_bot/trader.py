@@ -72,7 +72,7 @@ class Trader:
         self.balance_eur: float | None = None
         self.account: dict | None = None  # live: het echte Bitvavo-saldo, elke minuut ververst
         self._mismatch: dict[str, int] = {}
-        self._chart_cache: dict[tuple[str, str], tuple[int, dict]] = {}  # markt -> aantal controles op rij met te weinig munten
+        self._chart_cache: dict[tuple, tuple[int, dict]] = {}  # markt -> aantal controles op rij met te weinig munten
         self._sig = ""
 
     # ------------------------------------------------------------------ opslag
@@ -598,6 +598,8 @@ class Trader:
         self._pushed = marker
         payload = {
             "live": self.overview(light=True),
+            # live aan: paper draait gewoon door, het scherm kan ernaar wisselen
+            "alt": self.overview(light=True, view="paper") if self.live and self.live_engine else None,
             "candles": self.stream.forming,
             "stream": self.stream.fresh,
         }
@@ -747,13 +749,22 @@ class Trader:
 
     # ------------------------------------------------------------- voor het scherm
 
-    def overview(self, light: bool = False) -> dict:
+    def overview(self, light: bool = False, view: str | None = None) -> dict:
+        """Stand voor het scherm. view = 'paper' of 'live' kiest welk boek; standaard het actieve.
+        Paper en live draaien tegelijk; het scherm kan tussen beide wisselen."""
         lock = self.lock_status()
-        active = self.active
+        if view == "paper":
+            active = self.paper
+        elif view == "live" and self.live and self.live_engine:
+            active = self.live_engine
+        else:
+            active = self.active
+        is_live = active is self.live_engine and self.live
         held = {p["market"] for p in active.book["positions"]}
         plan = self.plan
         return {
             "mode": "live" if self.live else "paper",
+            "view": "live" if is_live else "paper",
             "trading": self.trading,
             "lock": lock,
             "limits": self.lim(active).__dict__,
@@ -764,7 +775,7 @@ class Trader:
                 "groei": round(active.growth(), 2),
             },
             "balance_eur": self.balance_eur,
-            "account": self.account if self.live else None,
+            "account": self.account if is_live else None,
             "resume_error": self.resume_error,
             "fees": self.fees,
             "markt_sinds_start_pct": self._basket_pct(),
@@ -822,11 +833,16 @@ class Trader:
             return None
         return round(100 * (q["ask"] / q["bid"] - 1), 3)
 
-    async def async_short_chart(self, market: str, timeframe: str, count: int = 600) -> dict:
+    def _view_book(self, view: str | None) -> dict:
+        if view == "paper" or not (self.live and self.live_engine):
+            return self.paper.book
+        return self.live_engine.book
+
+    async def async_short_chart(self, market: str, timeframe: str, count: int = 600, view: str | None = None) -> dict:
         """5m/15m-grafiek: niet opgeslagen, rechtstreeks bij Bitvavo (publiek, 1 aanvraag),
         30 seconden bewaard zodat heen en weer klikken niets extra kost."""
         size = INTERVAL_MS[timeframe]
-        key = (market, timeframe)
+        key = (market, timeframe, view)
         now = int(time.time() * 1000)
         hit = self._chart_cache.get(key)
         if hit and now - hit[0] < 30_000 and hit[1]["last_hour"] // size == now // size - 1:
@@ -835,7 +851,7 @@ class Trader:
             bars = await self.m.client.candles(market, now - count * size, now, timeframe)
         except BitvavoError as err:
             raise HomeAssistantError(f"Candles {market} {timeframe} ophalen mislukt: {err}") from err
-        book = self.active.book
+        book = self._view_book(view)
         marks = [{"t": t["in"], "side": "buy"} for t in book["trades"] if t["markt"] == market]
         marks += [{"t": t["uit"], "side": "sell"} for t in book["trades"] if t["markt"] == market]
         marks += [{"t": p["entry_ts"], "side": "buy"} for p in book["positions"] if p["market"] == market]
@@ -850,7 +866,7 @@ class Trader:
         self._chart_cache[key] = (now, data)
         return data
 
-    def chart(self, market: str, timeframe: str, count: int = 600) -> dict:
+    def chart(self, market: str, timeframe: str, count: int = 600, view: str | None = None) -> dict:
         """Candles, hulplijnen en koop/verkoopmomenten voor de grafiek (in executor)."""
         hour = self.m.store.load_candles(market)
         bars = resample(hour, TIMEFRAMES.get(timeframe, 1))  # laatste periode mag nog onvolledig zijn
@@ -869,7 +885,7 @@ class Trader:
                 highs = [b[2] for b in bars]
                 n = kw["entry_n"]
                 lines = [(f"Hoogste {n}", [max(highs[i - n : i]) if i >= n else None for i in range(len(bars))])]
-        book = self.active.book
+        book = self._view_book(view)
         marks = [
             {"t": t["in"], "side": "buy"} for t in book["trades"] if t["markt"] == market
         ] + [{"t": t["uit"], "side": "sell"} for t in book["trades"] if t["markt"] == market]

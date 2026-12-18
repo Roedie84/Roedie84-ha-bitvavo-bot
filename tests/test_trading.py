@@ -75,12 +75,15 @@ async def test_paper_starts_and_live_is_locked(hass: HomeAssistant, tmp_path):
             "switch.bitvavo_bot_live", "switch.bitvavo_bot_handel_actief", "button.bitvavo_bot_noodstop",
             "number.bitvavo_bot_max_per_koop", "number.bitvavo_bot_max_totaal", "number.bitvavo_bot_max_dagverlies",
             "sensor.bitvavo_bot_strategie", "sensor.bitvavo_bot_live_slot", "sensor.bitvavo_bot_paper_resultaat",
-            "sensor.bitvavo_bot_live_resultaat",
+            "sensor.bitvavo_bot_live_resultaat", "number.bitvavo_bot_live_max_per_koop",
+            "number.bitvavo_bot_live_max_totaal", "number.bitvavo_bot_live_max_dagverlies",
         ):
             assert hass.states.get(eid) is not None, eid
         assert hass.states.get("switch.bitvavo_bot_live").state == "off"
         assert hass.states.get("switch.bitvavo_bot_handel_actief").state == "on"
         assert hass.states.get("number.bitvavo_bot_max_per_koop").state == "25.0"
+        assert hass.states.get("number.bitvavo_bot_live_max_per_koop").state == "10.0"  # live: eigen, voorzichtige grens
+        assert hass.states.get("number.bitvavo_bot_max_per_koop").attributes["friendly_name"] == "Bitvavo Bot Paper max per koop"
         assert hass.states.get("sensor.bitvavo_bot_live_slot").state == "op slot"
         # het plan is gekozen en de paper-motor heeft elke markt verwerkt
         assert trader.plan and hass.states.get("sensor.bitvavo_bot_strategie").state != "nog niet gekozen"
@@ -118,12 +121,20 @@ async def test_paper_starts_and_live_is_locked(hass: HomeAssistant, tmp_path):
             await hass.services.async_call(
                 "number", "set_value", {"entity_id": "number.bitvavo_bot_max_per_koop", "value": 50}, blocking=True
             )
-            assert trader.limits.max_per_buy == 50.0
+            assert trader.limits.max_per_buy == 50.0 and trader.live_limits.max_per_buy == 10.0  # alleen paper
+            await hass.services.async_call(
+                "number", "set_value", {"entity_id": "number.bitvavo_bot_live_max_totaal", "value": 150}, blocking=True
+            )
+            assert trader.live_limits.max_total == 150.0 and trader.limits.max_total != 150.0
+            assert trader.lim(trader.live_engine) is trader.live_limits and trader.lim(trader.paper) is trader.limits
+            assert trader.overview()["limits"]["max_total"] == 150.0  # live actief: live-grenzen
+            assert trader.overview()["limits_paper"]["max_per_buy"] == 50.0
             await hass.services.async_call(DOMAIN, "update_data", blocking=True)
             await trader.async_minute()
 
             saved = json.loads((tmp_path / "bitvavo_bot" / "trader_state.json").read_text())
             assert saved["live"] is True and saved["limits"]["max_per_buy"] == 50.0 and saved["override"] is True
+            assert saved["live_limits"]["max_total"] == 150.0
             assert "SLEUTEL-GEHEIM-1" not in json.dumps(saved) and "GEHEIM-WOORD-2" not in json.dumps(saved)
 
             await hass.services.async_call("button", "press", {"entity_id": "button.bitvavo_bot_noodstop"}, blocking=True)
@@ -443,8 +454,8 @@ async def test_health_fees_notifications_reconcile_and_export(hass: HomeAssistan
             # budget = echt saldo: max totaal is het plafond
             ex.eur = 10.0
             await trader._refresh_account()
-            eff = trader.live_engine.effective(trader.limits)
-            assert eff.max_total == pytest.approx(min(trader.limits.max_total + trader.live_engine.growth(), 43.75 + 10.0))
+            eff = trader.live_engine.effective(trader.live_limits)
+            assert eff.max_total == pytest.approx(min(trader.live_limits.max_total + trader.live_engine.growth(), 43.75 + 10.0))
             assert trader.overview()["account"]["vrij"] == 10.0
             book["positions"] = []
 

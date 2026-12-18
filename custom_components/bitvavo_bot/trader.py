@@ -47,7 +47,8 @@ class Trader:
         self.m = manager
         self.prices: dict[str, float] = {}
         self.plan: dict | None = None
-        self.limits = Limits()
+        self.limits = Limits()  # paper
+        self.live_limits = Limits(max_per_buy=10.0, max_total=100.0, max_day_loss=10.0)  # live: eigen, voorzichtige grenzen
         self.trading = True
         self.live = False
         self.override = False
@@ -82,6 +83,8 @@ class Trader:
             return
         self.plan = data.get("plan")
         self.limits = Limits(**{**Limits().__dict__, **data.get("limits", {})})
+        # tot v0.16 waren de grenzen gedeeld; live start dan met de voorzichtige standaard
+        self.live_limits = Limits(**{**self.live_limits.__dict__, **data.get("live_limits", {})})
         self.trading = data.get("trading", True)
         self.override = data.get("override", False)
         self.health = data.get("health")
@@ -101,6 +104,7 @@ class Trader:
         data = {
             "plan": self.plan,
             "limits": self.limits.__dict__,
+            "live_limits": self.live_limits.__dict__,
             "trading": self.trading,
             "live": self.live,
             "override": self.override,
@@ -284,11 +288,11 @@ class Trader:
                 self.signals[market] = "long" if target and target[-1] else "vlak"
             if strat not in GRID_FAMILY:
                 for e in self.engines():
-                    await e.on_bar(market, bars, strat, kwargs, self.limits, self.trading, target)
+                    await e.on_bar(market, bars, strat, kwargs, self.lim(e), self.trading, target)
         if strat in GRID_FAMILY:
             items = [(m, bars, kwargs) for m, (bars, kwargs, _t, _c) in prepared.items()]
             for e in self.engines():
-                await e.on_grid_bars(items, self.limits, self.trading)
+                await e.on_grid_bars(items, self.lim(e), self.trading)
         now = int(time.time() * 1000)
         for e in self.engines():
             e.record_equity(now, self.prices)
@@ -319,7 +323,7 @@ class Trader:
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Saldo ophalen mislukt")
             for e in self.engines():
-                e.roll_day(now, self.prices, self.limits)
+                e.roll_day(now, self.prices, self.lim(e))
                 await e.enforce_day_stop()
                 if e.book["orders"] or any(p.get("trail") or p.get("stop_px") for p in e.book["positions"]):
                     await e.poll()
@@ -533,7 +537,7 @@ class Trader:
             if cur["dagstop"] and not prev["dagstop"]:
                 await self.async_notify(
                     f"Bitvavo Bot – dagstop ({name})",
-                    f"Het dagverlies van € {self.limits.max_day_loss:.0f} is bereikt. Vandaag geen nieuwe aankopen meer.",
+                    f"Het dagverlies van € {self.lim(engine).max_day_loss:.0f} is bereikt. Vandaag geen nieuwe aankopen meer.",
                 )
             if cur["fout"] and cur["fout"] != prev["fout"]:
                 await self.async_notify(f"Bitvavo Bot – fout ({name})", cur["fout"], key=f"fout-{name}-{cur['fout'][12:60]}")
@@ -673,8 +677,8 @@ class Trader:
             await self.async_save()
         await self.async_notify(
             "Bitvavo Bot – LIVE aan",
-            f"Er wordt nu met echt geld gehandeld: max € {self.limits.max_per_buy:.0f} per koop, "
-            f"€ {self.limits.max_total:.0f} totaal. Saldo: € {self.balance_eur or 0:.2f}.",
+            f"Er wordt nu met echt geld gehandeld: max € {self.live_limits.max_per_buy:.0f} per koop, "
+            f"€ {self.live_limits.max_total:.0f} totaal. Saldo: € {self.balance_eur or 0:.2f}.",
         )
         self.m.notify()
 
@@ -697,23 +701,31 @@ class Trader:
         await self.async_save()
         self.m.notify()
 
-    async def async_set_limit(self, key: str, value: float) -> None:
+    def lim(self, engine: Engine | None) -> Limits:
+        """Grenzen per boek: live en paper worden apart ingesteld."""
+        return self.live_limits if engine is not None and engine is self.live_engine else self.limits
+
+    async def async_set_limit(self, key: str, value: float, book: str = "paper") -> None:
         lifted = []
+        limits = self.live_limits if book == "live" else self.limits
         async with self._lock:
-            setattr(self.limits, key, float(value))
+            setattr(limits, key, float(value))
+            targets = [e for e in self.engines() if self.lim(e) is limits]
             if key == "max_total":
                 # nieuw startbudget: herinvesteren telt vanaf hier
-                for e in self.engines():
+                for e in targets:
                     e.reset_growth()
+                if book == "live" and self._live_book and not self.live_engine:
+                    self._live_book["base_realized"] = self._live_book.get("realized", 0.0)
             if key == "max_day_loss":
-                for e in self.engines():
-                    if e.recheck_day_stop(self.prices, self.limits):
+                for e in targets:
+                    if e.recheck_day_stop(self.prices, limits):
                         lifted.append(e.name)
             await self.async_save()
         for name in lifted:
             await self.async_notify(
                 f"Bitvavo Bot – dagstop opgeheven ({name})",
-                f"Het dagverlies valt binnen de nieuwe grens van € {self.limits.max_day_loss:.0f}. Er wordt weer gekocht.",
+                f"Het dagverlies valt binnen de nieuwe grens van € {limits.max_day_loss:.0f}. Er wordt weer gekocht.",
                 important=False,
             )
         self.m.notify()
@@ -744,9 +756,11 @@ class Trader:
             "mode": "live" if self.live else "paper",
             "trading": self.trading,
             "lock": lock,
-            "limits": self.limits.__dict__,
+            "limits": self.lim(active).__dict__,
+            "limits_paper": self.limits.__dict__,
+            "limits_live": self.live_limits.__dict__,
             "budget": {
-                **{k: round(v, 2) for k, v in active.effective(self.limits).__dict__.items()},
+                **{k: round(v, 2) for k, v in active.effective(self.lim(active)).__dict__.items()},
                 "groei": round(active.growth(), 2),
             },
             "balance_eur": self.balance_eur,

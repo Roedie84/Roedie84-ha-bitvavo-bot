@@ -3,9 +3,9 @@ const UP = "#2EBD85", DOWN = "#F6465D", DOWN_TXT = "#FF6B7F", MUTED = "#8E99AB",
 const LINE_COLORS = [BLUE, "#E8A23B"];
 const E = { live: "switch.bitvavo_bot_live", trading: "switch.bitvavo_bot_handel_actief", stop: "button.bitvavo_bot_noodstop" };
 const LIMITS = [
-  ["max_per_buy", "number.bitvavo_bot_max_per_koop", "Max per koop"],
-  ["max_total", "number.bitvavo_bot_max_totaal", "Max totaal ingezet"],
-  ["max_day_loss", "number.bitvavo_bot_max_dagverlies", "Max dagverlies"],
+  ["max_per_buy", "number.bitvavo_bot_max_per_koop", "number.bitvavo_bot_live_max_per_koop", "Max per koop"],
+  ["max_total", "number.bitvavo_bot_max_totaal", "number.bitvavo_bot_live_max_totaal", "Max totaal ingezet"],
+  ["max_day_loss", "number.bitvavo_bot_max_dagverlies", "number.bitvavo_bot_live_max_dagverlies", "Max dagverlies"],
 ];
 const CHECKS = { lab_kandidaat: "Lab heeft een kandidaat", paper_28_dagen: "Paper draait 28 dagen", paper_positief: "Paper netto positief", recent_positief: "Laatste 12 maanden positief" };
 const NAMES = { donchian: "Trend – Donchian-uitbraak", ema_cross: "Trend – EMA-kruising", rsi_dip: "Mean-reversion – RSI-dip", grid: "Grid rond gemiddelde", rel_strength: "Relatieve sterkte (top 3)", donchian_regime: "Trend – Donchian met marktfilter", vol_breakout: "Volatiliteitsuitbraak", grid_trend: "Grid met trendfilter (BTC > 200d)", grid_brake: "Grid met noodrem per markt", grid_trail: "Grid met trailing take-profit", grid_snel: "Grid uurniveaus, per kwartier", grid_trail_snel: "Grid trailing, per kwartier", donchian_short: "Short – Donchian-uitbraak omlaag", ema_cross_short: "Short – EMA-kruising omlaag" };
@@ -85,6 +85,9 @@ h2{margin:0;font-size:14px;font-weight:600}
 .mk{display:flex;align-items:center;width:100%;gap:8px;background:transparent;border:0;border-top:1px solid #161C26;color:#E7EAEE;padding:0 16px;min-height:44px;font-size:13px;text-align:left}
 .mk.on{background:#161E2B}.mk .n{flex:1 1 0;font-weight:600}.mk .p{width:78px;text-align:right}.mk .c{width:62px;text-align:right}.mk .s{width:46px;text-align:right;font-size:11px}
 .dot{width:6px;height:6px;border-radius:50%;background:${BLUE};display:inline-block;margin-left:6px}
+.limgrid{display:grid;grid-template-columns:1fr 96px 96px;gap:8px 10px;align-items:center}
+.limgrid .ll{font-size:13px;color:${MUTED}}.limgrid .lh{font-size:11px;color:${MUTED};text-align:right;text-transform:uppercase;letter-spacing:.04em}.limgrid .lh.act{color:#E7EAEE;font-weight:600}
+.limgrid input{width:96px;min-height:36px;background:#0A0D12;border:1px solid #252E3D;border-radius:6px;color:#E7EAEE;text-align:right;padding:0 10px;font:inherit;box-sizing:border-box}.limgrid input.on{border-color:${BLUE}}
 label.lim{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:${MUTED}}
 label.lim input{width:96px;min-height:36px;background:#0A0D12;border:1px solid #252E3D;border-radius:6px;color:#E7EAEE;text-align:right;padding:0 10px;font:inherit}
 .chk{display:flex;gap:8px;font-size:13px}
@@ -262,7 +265,7 @@ class BitvavoBotCard extends HTMLElement {
     if (!m) return "";
     const box = (title, body, go, label) => `<div class="modal"><div class="dlg" role="dialog" aria-label="${title}"><h2>${title}</h2>${body}<div class="btns"><button data-a="close">Annuleren</button>${go ? `<button class="go" data-a="${go}">${label}</button>` : ""}</div></div></div>`;
     if (m === "stop") return box("Noodstop", "<p>Alle orders worden geannuleerd en alle posities direct verkocht, in paper én live. Live gaat uit en de handel wordt gepauzeerd.</p>", "go-stop", "Alles verkopen");
-    if (m === "live") return box("Live handelen met echt geld", `<p>De bot gaat met echt geld handelen binnen jouw grenzen: max ${eur(this.o.limits.max_per_buy)} per koop en ${eur(this.o.limits.max_total)} in totaal. Je kunt het ingezette bedrag verliezen.</p>`, "go-live", "Live aanzetten");
+    if (m === "live") return box("Live handelen met echt geld", `<p>De bot gaat met echt geld handelen binnen jouw grenzen: max ${eur((this.o.limits_live || this.o.limits).max_per_buy)} per koop en ${eur((this.o.limits_live || this.o.limits).max_total)} in totaal (de live-grenzen). Je kunt het ingezette bedrag verliezen.</p>`, "go-live", "Live aanzetten");
     if (m === "paper") return box("Terug naar paper", "<p>Live gaat uit. Open live-posities blijven staan tot je ze verkoopt of de noodstop gebruikt.</p>", "go-paper", "Live uitzetten");
     if (m === "locked") return box("Live staat op slot", "<p>De voorwaarden zijn nog niet gehaald. Je kunt het slot bewust overbruggen via het blok Live-slot.</p>");
     if (m === "override") return box("Slot overbruggen", `<p>Hiermee kun je live handelen terwijl niet bewezen is dat de strategie geld verdient. Typ ter bevestiging: <b>IK ACCEPTEER HET RISICO</b></p><input id="phrase" aria-label="Bevestiging" autocomplete="off">`, "go-override", "Overbruggen");
@@ -370,7 +373,10 @@ class BitvavoBotCard extends HTMLElement {
     <div class="row"><span>Volgende herkeuze</span><span>${plan ? new Date(plan.herkeuze).toLocaleDateString("nl-NL", { day: "numeric", month: "short", year: "numeric" }) : "–"}</span></div>
     <div class="row"><span>Kosten maker / taker</span><span title="${o.fees ? "Opgehaald bij Bitvavo" : "Aanname: laagste tariefgroep"}">${o.fees ? nf(o.fees.maker * 100, 2) + "% / " + nf(o.fees.taker * 100, 2) + "%" : "0,15% / 0,25% (aanname)"}</span></div>
     <div class="row"><span>Meldingen</span><span style="color:${o.notify ? UP : MUTED}">${o.notify ? "naar je telefoon" : "niet ingesteld"}</span></div>`);
-    this.put("r-lim", `<h2>Risicogrenzen</h2>${LIMITS.map(([k, id, l]) => `<label class="lim">${l}<input type="number" inputmode="decimal" min="5" step="5" value="${o.limits[k]}" data-limit="${id}"></label>`).join("")}${o.limits.max_day_loss < 0.1 * o.limits.max_per_buy ? `<div class="sub2" style="color:${AMBER};line-height:1.5">Let op: het dagverlies (${eur(o.limits.max_day_loss)}) is kleiner dan 10% van één koop (${eur(o.limits.max_per_buy)}). Eén positie die 5–10% zakt zet dan al de dagstop aan.</div>` : ""}`, true);
+    const lp = o.limits_paper || o.limits, ll = o.limits_live || o.limits;
+    const inp = (k, id, lim, on) => `<input type="number" inputmode="decimal" min="5" step="5" value="${lim[k]}" data-limit="${id}"${on ? ' class="on"' : ""}>`;
+    const warn = (lim, w) => (lim.max_day_loss < 0.1 * lim.max_per_buy ? `<div class="sub2" style="color:${AMBER};line-height:1.5">Let op (${w}): het dagverlies (${eur(lim.max_day_loss)}) is kleiner dan 10% van één koop (${eur(lim.max_per_buy)}). Eén positie die 5–10% zakt zet dan al de dagstop aan.</div>` : "");
+    this.put("r-lim", `<h2>Risicogrenzen</h2><div class="limgrid"><span></span><span class="lh${o.mode === "paper" ? " act" : ""}">Paper</span><span class="lh${o.mode === "live" ? " act" : ""}">Live</span>${LIMITS.map(([k, pid, lid, l]) => `<span class="ll">${l}</span>${inp(k, pid, lp, o.mode === "paper")}${inp(k, lid, ll, o.mode === "live")}`).join("")}</div>${warn(lp, "paper")}${warn(ll, "live")}`, true);
     this.put("r-lock", `<div class="row"><h2>Live-slot</h2><span class="pill ${lockState[1]}">${lockState[0]}</span></div>${checks}${lockBtn}`);
     this.put("r-modal", this.modalHtml(), true);
     this.renderLegend();
